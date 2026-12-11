@@ -198,7 +198,7 @@ function columnIndexOf_(letters) {
 
 // ---- 指数イベント(このファイルの「指数イベント」シート) ----
 // 列: 指数 / 回 / 発表日 / 発効日 / 採用 / 除外 / 出典(日付は yyyy-MM-dd の文字列)。
-// 発表日は、MSCI は米国時間の日付(日本ではその翌日の朝に分かる)、日経225 は日本の日付。
+// 発表日は、MSCI・FOMC は米国時間の日付(日本ではその翌日の朝に分かる)、日経225 は日本の日付。
 // 採用・除外は「コード 銘柄名」を「、」で区切る(日本株だけ)。シートが無ければ下の初期値で作る。
 
 const INDEX_EVENT_HEADERS = ['指数', '回', '発表日', '発効日', '採用', '除外', '出典'];
@@ -213,7 +213,43 @@ const INDEX_EVENT_SEED = [
   ['MSCI', '2027年11月', '2027-11-11', '2027-12-01', '', '', 'https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf'],
   ['MSCI', '2028年2月', '2028-02-10', '2028-03-01', '', '', 'https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf'],
   ['MSCI', '2028年5月', '2028-05-11', '2028-06-01', '', '', 'https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf'],
-  ['MSCI', '2028年8月', '2028-08-14', '2028-09-01', '', '', 'https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf']
+  ['MSCI', '2028年8月', '2028-08-14', '2028-09-01', '', '', 'https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf'],
+  // 会合・経済指標(発効日は空欄。発表日の日付に印を付ける)
+  ['FOMC', '2026年12月', '2026-12-09', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年1月', '2027-01-27', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年3月', '2027-03-17', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年4月', '2027-04-28', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年6月', '2027-06-09', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年7月', '2027-07-28', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年9月', '2027-09-15', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年10月', '2027-10-27', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['FOMC', '2027年11月', '2027-11-17', '', '', '', 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm'],
+  ['日銀会合', '2026年12月', '2026-12-18', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年1月', '2027-01-22', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年3月', '2027-03-18', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年4月', '2027-04-28', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年6月', '2027-06-11', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年7月', '2027-07-22', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年9月', '2027-09-22', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年10月', '2027-10-29', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['日銀会合', '2027年12月', '2027-12-17', '', '', '', 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm'],
+  ['米CPI', '2026年12月', '2026-12-10', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年1月', '2027-01-13', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年2月', '2027-02-11', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年3月', '2027-03-10', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年4月', '2027-04-13', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年5月', '2027-05-12', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年6月', '2027-06-10', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年7月', '2027-07-14', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年8月', '2027-08-11', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年9月', '2027-09-14', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年10月', '2027-10-14', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年11月', '2027-11-10', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['米CPI', '2027年12月', '2027-12-10', '', '', '', 'https://www.bls.gov/schedule/news_release/cpi.htm'],
+  ['日CPI', '2026年12月', '2026-12-18', '', '', '', 'https://www.e-stat.go.jp/release-calendar'],
+  ['日CPI', '2027年1月', '2027-01-22', '', '', '', 'https://www.e-stat.go.jp/release-calendar'],
+  ['日CPI', '2027年2月', '2027-02-19', '', '', '', 'https://www.e-stat.go.jp/release-calendar'],
+  ['日CPI', '2027年3月', '2027-03-19', '', '', '', 'https://www.e-stat.go.jp/release-calendar']
 ];
 
 /** 「指数イベント」シートを [{index, round, announce, effective, adds, removes}] で返す(無ければ作る) */
@@ -226,8 +262,9 @@ function readIndexEvents_(ss) {
     sheet.getRange(2, 1, INDEX_EVENT_SEED.length, INDEX_EVENT_HEADERS.length).setNumberFormat('@').setValues(INDEX_EVENT_SEED);
     sheet.setFrozenRows(1);
     sheet.getRange(INDEX_EVENT_SEED.length + 3, 1).setValue(
-      '発表日: MSCI は米国時間の日付(日本では翌日の朝に分かる)、日経225 は日本の日付。未定なら空欄。' +
-      '発効日の前の営業日の大引けが実施日。採用・除外は「コード 銘柄名」を「、」で区切る(日本株だけ)。').setFontColor('#666666');
+      '発表日: MSCI・FOMC は米国時間の日付(日本では翌日の朝に分かる)、日経225 は日本の日付。未定なら空欄。' +
+      '発効日の前の営業日の大引けが実施日。採用・除外は「コード 銘柄名」を「、」で区切る(日本株だけ)。' +
+      'FOMC・日銀会合・米CPI・日CPI は発効日を空欄にして、発表日だけ入れる(FOMC は米国の結果発表の日付、日銀会合は2日目)。').setFontColor('#666666');
     sheet.autoResizeColumns(1, 4);
   }
   if (sheet.getLastRow() < 2) return [];
@@ -237,7 +274,7 @@ function readIndexEvents_(ss) {
       announce: cellDateKey_(r[2]), effective: cellDateKey_(r[3]),
       adds: String(r[4]).trim(), removes: String(r[5]).trim()
     }))
-    .filter(e => e.index && e.effective);
+    .filter(e => e.index && (e.effective || e.announce));
 }
 
 /** セルの日付(Date または 'yyyy-MM-dd' / 'yyyy/M/d' の文字列)を 'yyyy-MM-dd' にする。日付でなければ '' */

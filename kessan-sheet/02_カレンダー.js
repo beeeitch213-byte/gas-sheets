@@ -7,13 +7,19 @@ const CAL_WEEKEND_WIDTH = 44; // 土日の列の幅(px)。日付が入る最小�
 
 const CAL_MIN_ITEM_ROWS = 2; // 1週の中で、発表を並べる行の最小数
 
+// 米国時間に発表され、日本では翌日の朝に結果が分かるもの(「指数イベント」シートの発表日は米国の日付)
+const US_TIME_NEXT_DAY_EVENTS = ['MSCI', 'FOMC'];
+
+// 会合・経済指標の注意書きに添える、日本時間の目安
+const MACRO_EVENT_NOTES = { 'FOMC': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '日CPI': '(8:30)', '日銀会合': '(昼ごろ)' };
+
 const CAL_COLORS = {
   text: '#1f2933', sub: '#5b6670', border: '#c9d1d9',
   head: '#24364a', headSat: '#2f5d8a', headSun: '#9c3b3b',
   sat: '#2f5d8a', sun: '#b03a3a', holiday: '#b03a3a',
   outside: '#f1f3f5', closed: '#f6f7f9', holidayBg: '#fbf0f0',
   event: '#fff4dc', eventTbd: '#eef1f4', tbdText: '#7b8794', code: '#6b7580',
-  sq: '#6b46c1', index: '#0f766e', listHead: '#e8edf2'
+  sq: '#6b46c1', index: '#0f766e', macro: '#b45309', listHead: '#e8edf2'
 };
 
 /** year 年 month 月のシートを作り直す。結果の要約を返す */
@@ -159,19 +165,30 @@ function buildMonthModel_(p) {
   p.targets.forEach(t => { listed[t.code] = true; });
   for (let c = 1; c <= 7; c++) model.colWidths.push(c <= 5 ? CAL_DAY_WIDTH : CAL_WEEKEND_WIDTH);
 
-  // 指数イベント: 日付ごとの印と、注意書き
-  const marks = {}, indexNotes = [];
+  // 指数イベント: 日付ごとの印と、注意書き。
+  // 発効日がある行は指数の定期見直し(発表と実施の印)、発効日が無い行は会合・経済指標(その日だけの印)
+  const C_MARK = { review: C.index, macro: C.macro };
+  const marks = {}, indexNotes = [], macroNotes = [];
   const monthStart = new Date(p.year, p.month - 1, 1);
+  const addMark = (d, label, kind) => (marks[kessanDateKey_(d)] = marks[kessanDateKey_(d)] || []).push({ label: label, color: C_MARK[kind] });
   p.indexEvents.forEach(e => {
     // 遠い先の回は見ない(休場日の判定で、祝日がまだ出ていない年を調べに行かないため)
-    if (Math.abs(parseDateKey_(e.effective) - monthStart) > 75 * 86400000) return;
-    const closeDay = prevOpenDay_(parseDateKey_(e.effective), p.isClosed);
+    if (Math.abs(parseDateKey_(e.effective || e.announce) - monthStart) > 75 * 86400000) return;
     let announceDay = e.announce ? parseDateKey_(e.announce) : null;
-    if (announceDay && e.index === 'MSCI') announceDay.setDate(announceDay.getDate() + 1); // 米国の発表は日本の翌朝
+    if (announceDay && US_TIME_NEXT_DAY_EVENTS.indexOf(e.index) !== -1) announceDay.setDate(announceDay.getDate() + 1); // 米国時間の発表は日本の翌朝
+    const inMonth = d => d && kessanDateKey_(d).indexOf(ym) === 0;
+
+    if (!e.effective) {
+      if (!inMonth(announceDay)) return;
+      addMark(announceDay, e.index, 'macro');
+      macroNotes.push({ key: kessanDateKey_(announceDay), text: e.index + ' ' + shortDate_(kessanDateKey_(announceDay)) + (MACRO_EVENT_NOTES[e.index] || '') });
+      return;
+    }
+    const closeDay = prevOpenDay_(parseDateKey_(e.effective), p.isClosed);
     let hit = false;
     [[announceDay, e.index + '発表'], [closeDay, e.index + '実施']].forEach(([d, label]) => {
-      if (d && kessanDateKey_(d).indexOf(ym) === 0) {
-        (marks[kessanDateKey_(d)] = marks[kessanDateKey_(d)] || []).push(label);
+      if (inMonth(d)) {
+        addMark(d, label, 'review');
         hit = true;
       }
     });
@@ -186,6 +203,10 @@ function buildMonthModel_(p) {
     }
     indexNotes.push(runs);
   });
+  if (macroNotes.length > 0) {
+    macroNotes.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    indexNotes.push([{ t: '会合・経済指標: ', bold: true }, { t: macroNotes.map(n => n.text).join('、') }]);
+  }
 
   // 見出し
   set(1, 1, { runs: [{ t: '決算発表スケジュール ' + p.year + '年' + p.month + '月', bold: true, size: 16 }] });
@@ -205,6 +226,7 @@ function buildMonthModel_(p) {
   const byDate = {};
   p.schedule.events.forEach(e => { (byDate[e.date] = byDate[e.date] || []).push(e); });
   const sq = kessanDateKey_(sqDateOf_(p.year, p.month, p.isClosed));
+  const sqLabel = [3, 6, 9, 12].indexOf(p.month) !== -1 ? 'MSQ' : 'SQ'; // 3・6・9・12月はメジャーSQ
   const first = new Date(p.year, p.month - 1, 1);
   const start = new Date(p.year, p.month - 1, 1 - (first.getDay() + 6) % 7);
   let row = headRow + 1;
@@ -224,8 +246,8 @@ function buildMonthModel_(p) {
         runs.push({ t: String(d.getDate()), bold: true, size: 11, color: i === 5 ? C.sat : (i === 6 || closed) ? C.sun : C.text });
         if (i < 5 && holiday) runs.push({ t: ' ' + holiday, color: C.holiday, size: 8 });
         if (i < 5 && closed && !holiday) runs.push({ t: ' 休場', color: C.holiday, size: 8 });
-        if (key === sq) runs.push({ t: ' SQ', bold: true, color: C.sq, size: 8 });
-        (marks[key] || []).forEach(label => runs.push({ t: ' ' + label, bold: true, color: C.index, size: 8 }));
+        if (key === sq) runs.push({ t: ' ' + sqLabel, bold: true, color: C.sq, size: 8 });
+        (marks[key] || []).forEach(m => runs.push({ t: ' ' + m.label, bold: true, color: m.color, size: 8 }));
       }
       set(row, col, { runs: runs, bg: bg, align: i >= 5 ? 'center' : null });
       const items = inMonth ? (byDate[key] || []) : [];
