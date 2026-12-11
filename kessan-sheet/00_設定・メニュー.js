@@ -22,7 +22,7 @@ function onOpen() {
     .addItem('今月の予定を作り直す', 'menuCreateThisMonth')
     .addItem('月を指定して作る…', 'menuCreateAnyMonth')
     .addSeparator()
-    .addItem('出典の接続を確かめる', 'menuCheckScheduleSources')
+    .addItem('会合・経済指標の日程を取り込む', 'menuUpdateMacroEvents')
     .addToUi();
 }
 
