@@ -47,6 +47,13 @@ function buildKessanMonth_(year, month) {
       warnings.push('JPX の決算発表予定日を取れませんでした(' + e.message + ')。発表日は SBI証券の予定だけです');
     }
 
+    // 会合・経済指標(FOMC・日銀会合・米CPI・日CPI)の新しい日程を「指数イベント」シートに足す
+    try {
+      warnings.push.apply(warnings, updateMacroEvents_(ss).warnings);
+    } catch (e) {
+      warnings.push('会合・経済指標の日程を取り込めませんでした(' + e.message + ')');
+    }
+
     const schedule = mergeKessanSchedules_(year, month, targets, sbi, jpx);
     const model = buildMonthModel_({
       year: year, month: month, targets: targets, schedule: schedule,
