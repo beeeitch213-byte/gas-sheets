@@ -7,9 +7,9 @@ const SCHEDULE_SOURCES = [
   { name: 'FOMC', url: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm', keyword: 'FOMC Meetings' },
   { name: '日銀会合', url: 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm', keyword: '金融政策決定会合' },
   { name: '日CPI(e-Stat)', url: 'https://www.e-stat.go.jp/release-calendar', keyword: '消費者物価指数' },
-  { name: '日CPI(統計局)', url: 'https://www.stat.go.jp/data/cpi/index.html', keyword: '消費者物価指数' },
   { name: '米CPI(BLS)', url: 'https://www.bls.gov/schedule/news_release/cpi.htm', keyword: 'Consumer Price Index' },
-  { name: '米CPI(BLS カレンダー)', url: 'https://www.bls.gov/schedule/news_release/bls.ics', keyword: 'Consumer Price Index' }
+  { name: '米CPI(US Inflation Calculator)', url: 'https://www.usinflationcalculator.com/inflation/consumer-price-index-release-schedule/', keyword: 'Reference Month' },
+  { name: '米CPI(OMB 主要経済指標の公表予定 PDF)', url: 'https://www.whitehouse.gov/wp-content/uploads/2026/10/FY2027-PFEI.pdf', keyword: '' }
 ];
 
 function menuCheckScheduleSources() {
@@ -27,10 +27,12 @@ function checkScheduleSources() {
   }
   const lines = SCHEDULE_SOURCES.map((s, i) => {
     const code = res[i].getResponseCode();
-    const text = res[i].getContentText(); // 文字コードはレスポンスの指定に従う
-    const ok = code === 200 && text.indexOf(s.keyword) !== -1;
-    return (ok ? '○ ' : '× ') + s.name + ': ' + code + '、' + text.length + '文字' +
-      (code === 200 ? (text.indexOf(s.keyword) !== -1 ? '' : '(「' + s.keyword + '」が見つからない)') : '');
+    const text = s.keyword ? res[i].getContentText() : ''; // 文字コードはレスポンスの指定に従う。PDF は中身を見ない
+    const size = s.keyword ? text.length + '文字' : res[i].getBlob().getBytes().length + 'バイト';
+    const found = !s.keyword || text.indexOf(s.keyword) !== -1;
+    const ok = code === 200 && found;
+    return (ok ? '○ ' : '× ') + s.name + ': ' + code + '、' + size +
+      (code === 200 && !found ? '(「' + s.keyword + '」が見つからない)' : '');
   });
   const msg = 'Google のサーバーからの取得結果\n\n' + lines.join('\n');
   console.log(msg);
