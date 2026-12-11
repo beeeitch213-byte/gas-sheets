@@ -1,0 +1,396 @@
+// ==== 決算予定: 月のシート(カレンダー・注意書き・一覧) ====
+// シートの中身は、まず「モデル」(セルごとの文字・色・結合など)を組み立て、それをまとめてシートに書く。
+
+const CAL_DAY_WIDTH = 180; // 月〜金の列の幅(px)
+
+const CAL_WEEKEND_WIDTH = 44; // 土日の列の幅(px)。日付が入る最小限
+
+const CAL_MIN_ITEM_ROWS = 2; // 1週の中で、発表を並べる行の最小数
+
+const CAL_COLORS = {
+  text: '#1f2933', sub: '#5b6670', border: '#c9d1d9',
+  head: '#24364a', headSat: '#2f5d8a', headSun: '#9c3b3b',
+  sat: '#2f5d8a', sun: '#b03a3a', holiday: '#b03a3a',
+  outside: '#f1f3f5', closed: '#f6f7f9', holidayBg: '#fbf0f0',
+  event: '#fff4dc', eventTbd: '#eef1f4', tbdText: '#7b8794', code: '#6b7580',
+  sq: '#6b46c1', index: '#0f766e', listHead: '#e8edf2'
+};
+
+/** year 年 month 月のシートを作り直す。結果の要約を返す */
+function buildKessanMonth_(year, month) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30 * 1000)) throw new Error('ほかの作成処理が動いています。少し待ってからやり直してください');
+  try {
+    const ss = SpreadsheetApp.getActive();
+    if (ss.getSpreadsheetTimeZone() !== KESSAN_TIME_ZONE) ss.setSpreadsheetTimeZone(KESSAN_TIME_ZONE);
+
+    const targets = readKessanTargets_();
+    const warnings = [];
+    let sbi = {};
+    try {
+      sbi = fetchSbiSchedules_(targets.map(t => t.code));
+      const failed = targets.filter(t => sbi[t.code] === null).map(t => t.name);
+      if (failed.length > 0) warnings.push('SBI証券から取れなかった銘柄: ' + failed.join('・'));
+    } catch (e) {
+      warnings.push('SBI証券から予定時刻を取れませんでした(' + e.message + ')。時刻はすべて未定にしています');
+    }
+    let jpx = {};
+    try {
+      jpx = fetchJpxSchedules_().byCode;
+    } catch (e) {
+      warnings.push('JPX の決算発表予定日を取れませんでした(' + e.message + ')。発表日は SBI証券の予定だけです');
+    }
+
+    const schedule = mergeKessanSchedules_(year, month, targets, sbi, jpx);
+    const model = buildMonthModel_({
+      year: year, month: month, targets: targets, schedule: schedule,
+      indexEvents: readIndexEvents_(ss), warnings: warnings,
+      isClosed: isJpMarketHoliday_,
+      holidayName: d => getJpHolidaysForYear_(d.getFullYear())[kessanDateKey_(d)] || '',
+      csvFailed: typeof jpHolidayCsvCache_ !== 'undefined' && !!(jpHolidayCsvCache_ && jpHolidayCsvCache_.failed),
+      now: Utilities.formatDate(new Date(), KESSAN_TIME_ZONE, 'yyyy/MM/dd HH:mm')
+    });
+    const sheetName = year + '年' + month + '月';
+    writeModelToSheet_(ss, sheetName, model);
+
+    return sheetName + 'のシートを作りました。対象' + targets.length + '銘柄のうち、' + month + '月に発表するのは' +
+      schedule.events.length + '銘柄です' + (warnings.length > 0 ? '。\n\n注意:\n' + warnings.join('\n') : '');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 対象銘柄ごとに、その月の発表日・時刻・決算期を決める。
+ * 発表日は JPX を優先し、無ければ SBI の日付。時刻は SBI の日付が発表日と同じときだけ使う(違えば未定)。
+ * 戻り値: { events: [{date, time, code, name, period, source}], unknown: [{code, name, info}], mismatches: [文字列] }
+ */
+function mergeKessanSchedules_(year, month, targets, sbi, jpx) {
+  const ym = year + '-' + pad2_(month);
+  const events = [], unknown = [], mismatches = [];
+  targets.forEach(t => {
+    const sbiList = (sbi[t.code] || []).map(e => {
+      const exact = e.date.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+      const vague = e.date.match(/^(\d{4})\/(\d{1,2})\s*(.*)$/);
+      return Object.assign({}, e, {
+        dateKey: exact ? exact[1] + '-' + pad2_(+exact[2]) + '-' + pad2_(+exact[3]) : '',
+        vagueMonth: !exact && vague ? vague[1] + '-' + pad2_(+vague[2]) : '',
+        vagueText: !exact && vague ? vague[3].trim() : ''
+      });
+    });
+    const sbiHit = sbiList.find(e => e.dateKey.indexOf(ym) === 0);
+    const jpxHit = (jpx[t.code] || []).filter(r => r.date.indexOf(ym) === 0).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+    const date = jpxHit ? jpxHit.date : sbiHit ? sbiHit.dateKey : '';
+
+    if (!date) {
+      const vague = sbiList.find(e => e.vagueMonth === ym);
+      const other = sbiList.find(e => e.dateKey);
+      unknown.push({
+        code: t.code, name: t.name,
+        info: vague ? 'SBI: ' + month + '月' + (vague.vagueText || '中') + '(日付は未確定)' :
+          other ? (other.status === '発表済' ? 'SBI: 前回 ' + other.date + ' 発表済、次はまだ出ていない' : 'SBI: ' + other.date + ' ' + other.status) :
+            'SBI・JPX に予定なし'
+      });
+      return;
+    }
+    if (jpxHit && sbiHit && sbiHit.dateKey !== jpxHit.date) {
+      mismatches.push(t.name + '(' + t.code + '): JPX ' + shortDate_(jpxHit.date) + ' / SBI ' + shortDate_(sbiHit.dateKey) + '(JPX の日付にしています)');
+    }
+    const sameDaySbi = sbiHit && sbiHit.dateKey === date ? sbiHit : null;
+    events.push({
+      date: date,
+      time: sameDaySbi && sameDaySbi.time ? sameDaySbi.time : '未定',
+      code: t.code, name: t.name,
+      period: jpxHit ? fiscalLabel_(jpxHit) : (sbiHit ? sbiHit.type : ''),
+      source: [jpxHit ? 'JPX' : '', sameDaySbi ? 'SBI' : ''].filter(Boolean).join('・')
+    });
+  });
+  events.sort((a, b) => a.date !== b.date ? (a.date < b.date ? -1 : 1) : timeOrder_(a.time) - timeOrder_(b.time));
+  return { events: events, unknown: unknown, mismatches: mismatches };
+}
+
+function fiscalLabel_(row) {
+  const m = row.fiscalEnd.match(/^(\d{4})-(\d{2})/);
+  return (m ? m[1] + '年' + (+m[2]) + '月期 ' : '') + row.kind;
+}
+
+/** 時刻の並び順(未定は最後) */
+function timeOrder_(time) {
+  const m = time.match(/^(\d{1,2}):(\d{2})$/);
+  return m ? +m[1] * 60 + +m[2] : 99999;
+}
+
+function shortDate_(key) {
+  const p = key.split('-');
+  return (+p[1]) + '/' + (+p[2]);
+}
+
+function parseDateKey_(key) {
+  const p = key.split('-');
+  return new Date(+p[0], +p[1] - 1, +p[2]);
+}
+
+/** その月の SQ(第2金曜日。休場日なら前の営業日) */
+function sqDateOf_(year, month, isClosed) {
+  const first = new Date(year, month - 1, 1);
+  const d = new Date(year, month - 1, 1 + (5 - first.getDay() + 7) % 7 + 7);
+  while (isClosed(d)) d.setDate(d.getDate() - 1);
+  return d;
+}
+
+/** その日より前の営業日 */
+function prevOpenDay_(date, isClosed) {
+  const d = new Date(date.getTime());
+  do d.setDate(d.getDate() - 1); while (isClosed(d));
+  return d;
+}
+
+/**
+ * 月のシートのモデルを作る。
+ * p: {year, month, targets, schedule, indexEvents, warnings, isClosed(Date), holidayName(Date), csvFailed, now}
+ * 戻り値: { cells: {'行,列': {runs:[{t, color, bold, size}], bg, align}}, rows, cols, merges, boxes, rowHeights, colWidths }
+ */
+function buildMonthModel_(p) {
+  const C = CAL_COLORS;
+  const model = { cells: {}, rows: 0, cols: 7, merges: [], boxes: [], rowHeights: {}, colWidths: [] };
+  const set = (r, c, cell) => { model.cells[r + ',' + c] = cell; model.rows = Math.max(model.rows, r); };
+  const ym = p.year + '-' + pad2_(p.month);
+  const listed = {};
+  p.targets.forEach(t => { listed[t.code] = true; });
+  for (let c = 1; c <= 7; c++) model.colWidths.push(c <= 5 ? CAL_DAY_WIDTH : CAL_WEEKEND_WIDTH);
+
+  // 指数イベント: 日付ごとの印と、注意書き
+  const marks = {}, indexNotes = [];
+  const monthStart = new Date(p.year, p.month - 1, 1);
+  p.indexEvents.forEach(e => {
+    // 遠い先の回は見ない(休場日の判定で、祝日がまだ出ていない年を調べに行かないため)
+    if (Math.abs(parseDateKey_(e.effective) - monthStart) > 75 * 86400000) return;
+    const closeDay = prevOpenDay_(parseDateKey_(e.effective), p.isClosed);
+    let announceDay = e.announce ? parseDateKey_(e.announce) : null;
+    if (announceDay && e.index === 'MSCI') announceDay.setDate(announceDay.getDate() + 1); // 米国の発表は日本の翌朝
+    let hit = false;
+    [[announceDay, e.index + '発表'], [closeDay, e.index + '実施']].forEach(([d, label]) => {
+      if (d && kessanDateKey_(d).indexOf(ym) === 0) {
+        (marks[kessanDateKey_(d)] = marks[kessanDateKey_(d)] || []).push(label);
+        hit = true;
+      }
+    });
+    if (!hit) return;
+    const runs = [{ t: e.index + '(' + e.round + 'の見直し): ', bold: true },
+      { t: '発表 ' + (announceDay ? shortDate_(kessanDateKey_(announceDay)) : '未定') + '、実施 ' + shortDate_(kessanDateKey_(closeDay)) + ' 大引け' }];
+    if (e.adds || e.removes) {
+      runs.push({ t: '。採用 ' });
+      runs.push.apply(runs, stockListRuns_(e.adds, listed));
+      runs.push({ t: ' / 除外 ' });
+      runs.push.apply(runs, stockListRuns_(e.removes, listed));
+    }
+    indexNotes.push(runs);
+  });
+
+  // 見出し
+  set(1, 1, { runs: [{ t: '決算発表スケジュール ' + p.year + '年' + p.month + '月', bold: true, size: 16 }] });
+  model.merges.push([1, 1, 1, 7]);
+  model.rowHeights[1] = 32;
+  set(2, 1, { runs: [{ t: p.targets.length + '銘柄のうち' + p.month + '月発表 ' + p.schedule.events.length + '銘柄 / 発表日は JPX、時刻は SBI証券の予定時刻(前年同期の開示時刻) / ' + p.now + ' 時点', color: C.sub, size: 9 }] });
+  model.merges.push([2, 1, 1, 7]);
+  const dow = ['月', '火', '水', '木', '金', '土', '日'];
+  const headRow = 4;
+  dow.forEach((label, i) => set(headRow, i + 1, {
+    runs: [{ t: label, bold: true, color: '#ffffff' }], align: 'center',
+    bg: i === 5 ? C.headSat : i === 6 ? C.headSun : C.head
+  }));
+  model.rowHeights[headRow] = 24;
+
+  // カレンダー(月曜始まり。1週 = 日付の行 + 発表の行)
+  const byDate = {};
+  p.schedule.events.forEach(e => { (byDate[e.date] = byDate[e.date] || []).push(e); });
+  const sq = kessanDateKey_(sqDateOf_(p.year, p.month, p.isClosed));
+  const first = new Date(p.year, p.month - 1, 1);
+  const start = new Date(p.year, p.month - 1, 1 - (first.getDay() + 6) % 7);
+  let row = headRow + 1;
+  for (let w = new Date(start.getTime()); w.getMonth() === p.month - 1 || w < first; w.setDate(w.getDate() + 7)) {
+    const days = [];
+    for (let i = 0; i < 7; i++) days.push(new Date(w.getFullYear(), w.getMonth(), w.getDate() + i));
+    const itemRows = Math.max(CAL_MIN_ITEM_ROWS, ...days.map(d => (byDate[kessanDateKey_(d)] || []).length));
+    days.forEach((d, i) => {
+      const col = i + 1;
+      const key = kessanDateKey_(d);
+      const inMonth = d.getMonth() === p.month - 1;
+      const closed = p.isClosed(d);
+      const holiday = inMonth ? p.holidayName(d) : '';
+      const bg = !inMonth ? C.outside : i >= 5 ? C.closed : closed ? C.holidayBg : null;
+      const runs = [];
+      if (inMonth) {
+        runs.push({ t: String(d.getDate()), bold: true, size: 11, color: i === 5 ? C.sat : (i === 6 || closed) ? C.sun : C.text });
+        if (i < 5 && holiday) runs.push({ t: ' ' + holiday, color: C.holiday, size: 8 });
+        if (i < 5 && closed && !holiday) runs.push({ t: ' 休場', color: C.holiday, size: 8 });
+        if (key === sq) runs.push({ t: ' SQ', bold: true, color: C.sq, size: 8 });
+        (marks[key] || []).forEach(label => runs.push({ t: ' ' + label, bold: true, color: C.index, size: 8 }));
+      }
+      set(row, col, { runs: runs, bg: bg, align: i >= 5 ? 'center' : null });
+      const items = inMonth ? (byDate[key] || []) : [];
+      for (let k = 0; k < itemRows; k++) {
+        const e = items[k];
+        const tbd = e && e.time === '未定';
+        set(row + 1 + k, col, e ? {
+          runs: [{ t: e.time + ' ', bold: true, color: tbd ? C.tbdText : C.text },
+            { t: e.name, color: tbd ? C.tbdText : C.text }, { t: ' ' + e.code, color: C.code, size: 8 }],
+          bg: tbd ? C.eventTbd : C.event
+        } : { runs: [], bg: bg });
+      }
+      model.boxes.push([row, col, itemRows + 1, 1]);
+    });
+    model.rowHeights[row] = 22;
+    row += itemRows + 1;
+  }
+
+  // 注意書き(その月に関係するものだけ)
+  const notes = indexNotes.slice();
+  if (p.schedule.mismatches.length > 0) notes.push([{ t: 'JPX と SBI で日付が違う: ', bold: true }, { t: p.schedule.mismatches.join(' / ') }]);
+  const vague = p.schedule.unknown.filter(u => /日付は未確定/.test(u.info)).map(u => u.name + '(' + u.info.replace(/^SBI: |\(日付は未確定\)$/g, '') + ')');
+  if (vague.length > 0) notes.push([{ t: '日付が未確定: ', bold: true }, { t: vague.join('・') }]);
+  const tbd = p.schedule.events.filter(e => e.time === '未定').map(e => e.name);
+  if (tbd.length > 0) notes.push([{ t: '時刻が未定: ', bold: true }, { t: tbd.join('・') }]);
+  if (p.csvFailed) notes.push([{ t: '注意: ', bold: true }, { t: '内閣府の祝日 CSV が取れなかったため、祝日が抜けている可能性があります' }]);
+  p.warnings.forEach(w => notes.push([{ t: '注意: ', bold: true, color: C.holiday }, { t: w }]));
+  row++;
+  notes.forEach(runs => {
+    set(row, 1, { runs: runs.map(r => Object.assign({ size: 9 }, r)), wrap: true });
+    model.merges.push([row, 1, 1, 7]);
+    const length = runs.reduce((n, r) => n + r.t.length, 0);
+    model.rowHeights[row] = 6 + 16 * Math.max(1, Math.ceil(length / 95));
+    row++;
+  });
+
+  // 一覧
+  row++;
+  set(row, 1, { runs: [{ t: '一覧(' + p.schedule.events.length + '銘柄)', bold: true, size: 12 }] });
+  model.rowHeights[row] = 26;
+  row++;
+  const listHead = ['発表日', '時刻', '銘柄', '決算期', '出典'];
+  listHead.forEach((h, i) => set(row, i + 1, { runs: [{ t: h, bold: true }], bg: C.listHead }));
+  const tableTop = row;
+  row++;
+  p.schedule.events.forEach(e => {
+    const d = parseDateKey_(e.date);
+    const tbdRow = e.time === '未定';
+    set(row, 1, { runs: [{ t: shortDate_(e.date) + '(' + dow[(d.getDay() + 6) % 7] + ')' }] });
+    set(row, 2, { runs: [{ t: e.time, bold: !tbdRow, color: tbdRow ? C.tbdText : C.text }] });
+    set(row, 3, { runs: [{ t: e.name + ' ' }, { t: e.code, color: C.code, size: 8 }] });
+    set(row, 4, { runs: [{ t: e.period }] });
+    set(row, 5, { runs: [{ t: e.source, color: C.sub }] });
+    row++;
+  });
+  if (p.schedule.events.length === 0) {
+    set(row, 1, { runs: [{ t: 'この月に発表する銘柄はありません', color: C.sub }] });
+    model.merges.push([row, 1, 1, 5]);
+    row++;
+  }
+  model.boxes.push([tableTop, 1, row - tableTop, 5]);
+
+  if (p.schedule.unknown.length > 0) {
+    row++;
+    set(row, 1, { runs: [{ t: 'この月の発表予定が確認できない銘柄(' + p.schedule.unknown.length + '銘柄)', bold: true, size: 12 }] });
+    model.merges.push([row, 1, 1, 5]);
+    model.rowHeights[row] = 26;
+    row++;
+    const top = row;
+    p.schedule.unknown.forEach(u => {
+      set(row, 1, { runs: [{ t: u.name + ' ' }, { t: u.code, color: C.code, size: 8 }] });
+      set(row, 2, { runs: [{ t: u.info, color: C.sub }] });
+      model.merges.push([row, 2, 1, 4]);
+      row++;
+    });
+    model.boxes.push([top, 1, row - top, 5]);
+  }
+  model.rows = Math.max(model.rows, row - 1);
+  return model;
+}
+
+/** 「5016 JX金属、6525 …」を runs にする(決算情報取得銘柄に入っている銘柄は太字) */
+function stockListRuns_(text, listed) {
+  if (!text) return [{ t: 'なし' }];
+  const runs = [];
+  text.split('、').filter(Boolean).forEach((s, i) => {
+    if (i > 0) runs.push({ t: '、' });
+    runs.push({ t: s, bold: !!listed[s.split(' ')[0].toUpperCase()] });
+  });
+  return runs;
+}
+
+/** モデルをシートに書く(シートが無ければ作る。あれば中身を消して書き直す) */
+function writeModelToSheet_(ss, sheetName, model) {
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName, monthSheetPosition_(ss, sheetName));
+  } else {
+    sheet.getRange(1, 1, sheet.getMaxRows(), sheet.getMaxColumns()).breakApart();
+    sheet.clear();
+  }
+  if (sheet.getMaxRows() < model.rows) sheet.insertRowsAfter(sheet.getMaxRows(), model.rows - sheet.getMaxRows());
+  sheet.setHiddenGridlines(true);
+
+  const rich = [], bgs = [], aligns = [];
+  for (let r = 1; r <= model.rows; r++) {
+    const richRow = [], bgRow = [], alignRow = [];
+    for (let c = 1; c <= model.cols; c++) {
+      const cell = model.cells[r + ',' + c] || { runs: [] };
+      richRow.push(toRichText_(cell.runs));
+      bgRow.push(cell.bg || '#ffffff');
+      alignRow.push(cell.align || 'left');
+    }
+    rich.push(richRow);
+    bgs.push(bgRow);
+    aligns.push(alignRow);
+  }
+  const all = sheet.getRange(1, 1, model.rows, model.cols);
+  all.setRichTextValues(rich).setBackgrounds(bgs).setHorizontalAlignments(aligns).setVerticalAlignment('middle').setWrap(false);
+  model.merges.forEach(m => sheet.getRange(m[0], m[1], m[2], m[3]).merge());
+  Object.keys(model.cells).forEach(key => {
+    if (model.cells[key].wrap) sheet.getRange(+key.split(',')[0], +key.split(',')[1]).setWrap(true).setVerticalAlignment('top');
+  });
+  model.boxes.forEach(b => sheet.getRange(b[0], b[1], b[2], b[3])
+    .setBorder(true, true, true, true, null, null, CAL_COLORS.border, SpreadsheetApp.BorderStyle.SOLID));
+  model.colWidths.forEach((w, i) => sheet.setColumnWidth(i + 1, w));
+  for (let r = 1; r <= model.rows; r++) sheet.setRowHeight(r, model.rowHeights[r] || 21);
+  removeBlankDefaultSheet_(ss, sheet);
+  sheet.activate();
+}
+
+function toRichText_(runs) {
+  const text = runs.map(r => r.t).join('');
+  const builder = SpreadsheetApp.newRichTextValue().setText(text);
+  let pos = 0;
+  runs.forEach(r => {
+    if (r.t.length > 0) {
+      const style = SpreadsheetApp.newTextStyle().setForegroundColor(r.color || CAL_COLORS.text).setBold(!!r.bold).setFontSize(r.size || 10).build();
+      builder.setTextStyle(pos, pos + r.t.length, style);
+    }
+    pos += r.t.length;
+  });
+  return builder.build();
+}
+
+/** 月のシートは新しい月が左に来るように並べる(指数イベントなど、月のシートでないものは右) */
+function monthSheetPosition_(ss, sheetName) {
+  const order = name => {
+    const m = name.match(/^(\d{4})年(\d{1,2})月$/);
+    return m ? +m[1] * 12 + +m[2] : null;
+  };
+  const mine = order(sheetName);
+  const sheets = ss.getSheets();
+  for (let i = 0; i < sheets.length; i++) {
+    const o = order(sheets[i].getName());
+    if (o === null || o < mine) return i;
+  }
+  return sheets.length;
+}
+
+/** ファイルを作ったときの空の「シート1」は、ほかのシートができたら消す */
+function removeBlankDefaultSheet_(ss, keep) {
+  ss.getSheets().forEach(s => {
+    if (s.getSheetId() !== keep.getSheetId() && /^(シート|Sheet)1$/.test(s.getName()) && s.getLastRow() === 0 && s.getLastColumn() === 0) {
+      ss.deleteSheet(s);
+    }
+  });
+}
