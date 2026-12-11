@@ -1,5 +1,5 @@
 // ==== 決算予定: 設定・メニュー ====
-// 「決算情報」ファイルの「決算情報取得銘柄」シートの銘柄について、月ごとの決算発表スケジュールを
+// このファイルの「決算情報取得銘柄」シート(株式情報の「機能 → 決算情報取得銘柄」が書き出す)の銘柄について、月ごとの決算発表スケジュールを
 // このファイル(決算予定)に月ごとのシート(例: 2027年1月)で作る。上にカレンダー、下に一覧と注意書き。
 // - 発表日: JPX の「決算発表予定日」(Excel)。載っていなければ SBI 証券の決算発表スケジュール
 // - 予定時刻: SBI 証券の予定時刻(前年同期に決算短信が出た時刻)
@@ -8,13 +8,9 @@
 // 時間主導トリガー(Apps Script エディタの「トリガー」から手動で追加する):
 // - createNextMonthKessanSchedule: 毎月28日 17〜18時(来月のシートを作る)
 
-const KESSAN_INFO_FILE_ID_DEFAULT = '1ZfDML_TIX4O84sVNVNjEruLSiKDl3MY03oShkbCfbMA'; // 「決算情報」
-
-const KESSAN_INFO_FILE_ID_KEY = 'KESSAN_INFO_SPREADSHEET_ID'; // スクリプトプロパティにあればそちらを使う
-
 const KESSAN_TARGET_SHEET_NAME = '決算情報取得銘柄';
 
-const KESSAN_TARGET_FIRST_ROW = 3; // 1行目=最終更新日時、2行目=見出し
+const KESSAN_TARGET_FIRST_ROW = 3; // 1行目=最終更新日時、2行目=見出し(株式情報の 10_決算情報.js と同じ)
 
 const INDEX_EVENT_SHEET_NAME = '指数イベント';
 

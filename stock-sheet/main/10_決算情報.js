@@ -1,13 +1,13 @@
 // ==== 決算情報取得銘柄 ====
 // 決算情報を取得したい銘柄を、ダイアログ(KessanTargetDialog)で登録銘柄からチェックで選び、
-// 別のスプレッドシート「決算情報」の「決算情報取得銘柄」シートに書き出す。
-// 決算スケジュールの作成や決算の評価は Claude の会話で行い、そのときの対象銘柄としてこのシートを読む想定
-// (株式情報は大きいため、小さな別ファイルにしておく)。
-const KESSAN_INFO_FILE_NAME = '決算情報';
+// 別のスプレッドシート「決算予定」の「決算情報取得銘柄」シートに書き出す。
+// 決算予定(kessan-sheet/)は、このシートの銘柄で月ごとの決算スケジュールとカレンダーを作る
+// (株式情報は大きいため、小さな別ファイルにしておく。2026/12 に「決算情報」ファイルから移した)。
+const KESSAN_YOTEI_FILE_NAME = '決算予定';
 
 const KESSAN_TARGET_SHEET_NAME = '決算情報取得銘柄';
 
-const KESSAN_INFO_FILE_ID_KEY = 'KESSAN_INFO_SPREADSHEET_ID'; // 「決算情報」のファイルIDをスクリプトプロパティに覚えておく
+const KESSAN_YOTEI_FILE_ID_KEY = 'KESSAN_YOTEI_SPREADSHEET_ID'; // 「決算予定」のファイルIDをスクリプトプロパティに覚えておく
 
 const KESSAN_TARGET_HEADERS = ['コード', '銘柄名', '業種', '追加日'];
 
@@ -20,28 +20,28 @@ function kessanTargetUI() {
 }
 
 /**
- * 「決算情報」のスプレッドシートを返す。create=trueなら、無いときに作る(無ければnull)。
+ * 「決算予定」のスプレッドシートを返す。create=trueなら、無いときに作る(無ければnull)。
  * 覚えているIDのファイルがゴミ箱に入っているなどで開けないときは、同じ名前のファイルを探し、それも無ければ作り直す。
  */
-function getKessanInfoSpreadsheet_(create) {
+function getKessanYoteiSpreadsheet_(create) {
   const props = PropertiesService.getScriptProperties();
-  const savedId = props.getProperty(KESSAN_INFO_FILE_ID_KEY);
+  const savedId = props.getProperty(KESSAN_YOTEI_FILE_ID_KEY);
   if (savedId) {
     try {
       if (!DriveApp.getFileById(savedId).isTrashed()) return SpreadsheetApp.openById(savedId);
     } catch (e) {}
   }
-  const found = DriveApp.getFilesByName(KESSAN_INFO_FILE_NAME);
+  const found = DriveApp.getFilesByName(KESSAN_YOTEI_FILE_NAME);
   while (found.hasNext()) {
     const file = found.next();
     if (file.getMimeType() === MimeType.GOOGLE_SHEETS && !file.isTrashed()) {
-      props.setProperty(KESSAN_INFO_FILE_ID_KEY, file.getId());
+      props.setProperty(KESSAN_YOTEI_FILE_ID_KEY, file.getId());
       return SpreadsheetApp.openById(file.getId());
     }
   }
   if (!create) return null;
-  const ss = SpreadsheetApp.create(KESSAN_INFO_FILE_NAME);
-  props.setProperty(KESSAN_INFO_FILE_ID_KEY, ss.getId());
+  const ss = SpreadsheetApp.create(KESSAN_YOTEI_FILE_NAME);
+  props.setProperty(KESSAN_YOTEI_FILE_ID_KEY, ss.getId());
   return ss;
 }
 
@@ -72,17 +72,17 @@ function getKessanTargetDialogData() {
       stocks.push({ code: String(code).trim().toUpperCase(), name: String(headRows[1][col - 1]), industry: String(headRows[0][col] || '') });
     }
   }
-  const selected = readKessanTargets_(getKessanInfoSpreadsheet_(false)).map(t => t.code);
+  const selected = readKessanTargets_(getKessanYoteiSpreadsheet_(false)).map(t => t.code);
   return { stocks: stocks, selected: selected };
 }
 
 /**
- * KessanTargetDialogの「更新」から呼ばれる。選んだ銘柄で「決算情報」の「決算情報取得銘柄」シートを書き直す。
+ * KessanTargetDialogの「更新」から呼ばれる。選んだ銘柄で「決算予定」の「決算情報取得銘柄」シートを書き直す。
  * 前から入っていた銘柄は追加日を引き継ぐ。ファイルやシートが無ければ作る。
  * targets: [{code, name, industry}](ダイアログのリストの順)
  */
 function saveKessanTargets(targets) {
-  const ss = getKessanInfoSpreadsheet_(true);
+  const ss = getKessanYoteiSpreadsheet_(true);
   let sheet = ss.getSheetByName(KESSAN_TARGET_SHEET_NAME);
   if (!sheet) {
     // 新しく作ったファイルの最初の空のシート(シート1)は、名前を変えてそのまま使う
@@ -115,5 +115,5 @@ function saveKessanTargets(targets) {
   }
   sheet.autoResizeColumns(1, KESSAN_TARGET_HEADERS.length);
 
-  return { message: '「' + KESSAN_INFO_FILE_NAME + '」の「' + KESSAN_TARGET_SHEET_NAME + '」を更新しました(' + targets.length + '銘柄)', url: ss.getUrl() };
+  return { message: '「' + KESSAN_YOTEI_FILE_NAME + '」の「' + KESSAN_TARGET_SHEET_NAME + '」を更新しました(' + targets.length + '銘柄)', url: ss.getUrl() };
 }
