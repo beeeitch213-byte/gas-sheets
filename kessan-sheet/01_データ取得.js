@@ -10,11 +10,10 @@ const JPX_PAGE_URL = 'https://www.jpx.co.jp/listing/event-schedules/financial-an
 
 const FETCH_BATCH_SIZE = 20; // UrlFetchApp.fetchAll で一度に送る数
 
-/** 「決算情報」の「決算情報取得銘柄」シートの銘柄を [{code, name}] で返す */
-function readKessanTargets_() {
-  const id = PropertiesService.getScriptProperties().getProperty(KESSAN_INFO_FILE_ID_KEY) || KESSAN_INFO_FILE_ID_DEFAULT;
-  const sheet = SpreadsheetApp.openById(id).getSheetByName(KESSAN_TARGET_SHEET_NAME);
-  if (!sheet) throw new Error('「決算情報」に「' + KESSAN_TARGET_SHEET_NAME + '」シートがありません');
+/** このファイルの「決算情報取得銘柄」シートの銘柄を [{code, name}] で返す */
+function readKessanTargets_(ss) {
+  const sheet = ss.getSheetByName(KESSAN_TARGET_SHEET_NAME);
+  if (!sheet) throw new Error('「' + KESSAN_TARGET_SHEET_NAME + '」シートがありません(株式情報の「機能 → 決算情報取得銘柄」で銘柄を選ぶと作られます)');
   const lastRow = sheet.getLastRow();
   if (lastRow < KESSAN_TARGET_FIRST_ROW) return [];
   // 表示どおりの文字で読む(7203 などが数値になるのを避ける)

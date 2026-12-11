@@ -24,7 +24,7 @@ function buildKessanMonth_(year, month) {
     const ss = SpreadsheetApp.getActive();
     if (ss.getSpreadsheetTimeZone() !== KESSAN_TIME_ZONE) ss.setSpreadsheetTimeZone(KESSAN_TIME_ZONE);
 
-    const targets = readKessanTargets_();
+    const targets = readKessanTargets_(ss);
     const warnings = [];
     let sbi = {};
     try {
