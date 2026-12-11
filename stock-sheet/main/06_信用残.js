@@ -714,6 +714,7 @@ function findMarginPdfUrlFromList_(ymd) {
  */
 function prefetchJpxMarginPdfs_(dateStrs) {
   const result = {};
+  dateStrs = dateStrs.filter(ds => marginDayMemo_[ds.replace(/-/g, '')] === undefined); // この実行で読み済みの日は取りに行かない
   if (dateStrs.length === 0) return result;
   const keyOf = ds => 'mtall_' + ds.replace(/-/g, '');
   let cached = {};
@@ -738,7 +739,17 @@ function prefetchJpxMarginPdfs_(dateStrs) {
  * prefetchedBytes: prefetchJpxMarginPdfs_で取得済みのPDF(取得できなかった日はnull)。
  * 省略時(undefined)はここでダウンロードする。nullのときは直リンクを取り直さず、一覧ページから探すだけにする。
  */
+// 1回の実行の中で、同じ日の信用残を何度も読み直さないためのメモ {yyyyMMdd: 結果(未公表なら null)}。
+// 過去のシートの連動では、足した銘柄ごと・シートごとに同じ日を読むため(キャッシュからでも1日分の解凍に時間がかかる)
+const marginDayMemo_ = {};
+
 function fetchJpxMarginForDate_(dateStr, prefetchedBytes) {
+  const ymd = dateStr.replace(/-/g, '');
+  if (marginDayMemo_[ymd] === undefined) marginDayMemo_[ymd] = fetchJpxMarginForDateUncached_(dateStr, prefetchedBytes);
+  return marginDayMemo_[ymd];
+}
+
+function fetchJpxMarginForDateUncached_(dateStr, prefetchedBytes) {
   const ymd = dateStr.replace(/-/g, '');
   const cache = CacheService.getScriptCache();
   const cacheKey = 'mtall_' + ymd;

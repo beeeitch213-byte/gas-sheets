@@ -22,6 +22,8 @@ const PAST_SYNC_RETRY_DELAY_MS = 60 * 1000; // 時間切れ・ほかの実行中
 // (正常に終われば、終わりに予約し直すか消す)
 const PAST_SYNC_WATCHDOG_DELAY_MS = 8 * 60 * 1000;
 
+const PAST_SYNC_STEP_MARGIN_MS = 60 * 1000; // 時間のかかる手順の前に残しておく時間(これより残りが少なければ、次の実行に回す)
+
 function readPastSyncState_() {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(PAST_SYNC_STATE_KEY) || 'null'); } catch (e) { return null; }
 }
@@ -111,13 +113,18 @@ function startPastSheetSync_(currentMessage) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const names = listOtherMonthSheets_(ss, getTargetSheet(new Date())).map(s => s.getName());
   if (names.length === 0) return null;
+  // 処理中にやり直すとき(銘柄を続けて追加したときなど)は、前の処理で「列を足したが中身をまだ埋めていない」銘柄と、
+  // 「条件付き書式・スパークラインを直す予定」のシートを引き継ぐ(引き継がないと、足した列の信用残が埋まらないまま残る)
+  const prev = readPastSyncState_();
+  const carry = prev && prev.running;
   const state = {
     generation: Date.now(),
     queue: names,
     total: names.length,
     done: 0,
     current: '',
-    pendingFill: [], // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
+    pendingFill: carry ? (prev.pendingFill || []) : [], // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
+    needFinish: carry ? (prev.needFinish || {}) : {},   // 列を足した・消したので、条件付き書式とスパークラインを直す予定のシート {シート名: true}
     running: true,
     currentMessage: currentMessage || '',
     errors: [],
@@ -217,9 +224,22 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
   const wanted = order.map(o => o.code);
   const timeUp = () => Date.now() - startMs > RUN_TIME_LIMIT_MS;
 
+  const elapsed = () => Date.now() - startMs;
+  // 時間のかかる手順の前は、1分の余裕を見て止める(GAS の6分の上限で強制終了されると、保険の予約まで8分待つことになるため)
+  const nearTimeUp = () => elapsed() > RUN_TIME_LIMIT_MS - PAST_SYNC_STEP_MARGIN_MS;
+  state.needFinish = state.needFinish || {};
+  const markChanged = () => {
+    if (state.needFinish[sheetName]) return true;
+    state.needFinish[sheetName] = true;
+    return savePastSyncStateIfCurrent_(state);
+  };
+  const t0 = elapsed();
+
   // 1. 当月に無い銘柄の列と、同じ銘柄が2つ以上ある列(終値が多く入っている方を残す)を削除する
-  readStockBlocks_(sheet).filter(b => wanted.indexOf(b.code) === -1).forEach(b => deleteStockColumnFromSheet(sheet, b.code));
-  deleteDuplicateStockBlocks_(sheet);
+  const extra = readStockBlocks_(sheet).filter(b => wanted.indexOf(b.code) === -1);
+  if (extra.length > 0 && !markChanged()) return false;
+  extra.forEach(b => deleteStockColumnFromSheet(sheet, b.code));
+  if (deleteDuplicateStockBlocks_(sheet) > 0 && !markChanged()) return false;
 
   // 2. 足りない銘柄の列を右端に足す(中身は 3. で埋める)
   const have = readStockBlocks_(sheet).map(b => b.code);
@@ -228,6 +248,7 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
   for (const o of order.filter(o => have.indexOf(o.code) === -1)) {
     if (timeUp()) return false;
     if (!state.pendingFill.some(p => p.sheet === sheetName && p.code === o.code)) state.pendingFill.push({ sheet: sheetName, code: o.code });
+    state.needFinish[sheetName] = true;
     if (!savePastSyncStateIfCurrent_(state)) return false; // やり直しになった
     const col = addStockColumnToSheet(sheet, o.code, o.name, o.industry, { skipConditionalFormats: true });
     if (col) {
@@ -236,6 +257,8 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
       if (layout === 'old') sheet.getRange(MARGIN_FIRST_ROW, col, 31, STOCK_COL_WIDTH).setBackground(null);
     }
   }
+
+  const t1 = elapsed();
 
   // 3. 足した銘柄と、終値が抜けている銘柄の終値・前日比・売買代金と信用残を埋める
   // (以前の実行で終値を取れなかった銘柄も、ここで埋め直す。埋められるのは空いているセルだけ)
@@ -258,9 +281,12 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
     if (!savePastSyncStateIfCurrent_(state)) return false; // やり直しになった
   }
 
+  const t2 = elapsed();
+
   // 3b. 昔のレイアウトの、週ごとの信用残(38行目〜)の抜けを埋める
   // (ここで失敗しても、並び替えなどの続きは進める)
   if (layout === 'old') {
+    if (nearTimeUp()) return false;
     try {
       if (!fillOldLayoutWeeklyMargin_(sheet, state, startMs)) return false; // 時間切れ・取得失敗(次の実行で続きから)
     } catch (e) {
@@ -268,17 +294,37 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
     }
   }
 
+  const t3 = elapsed();
+
   // 4. 当月と同じ順番に並べる(並び替えと同じ方法: 列の位置はそのままで中身を入れ替える)
+  if (nearTimeUp()) return false;
   const result = getReorderPayloadForSheet(sheet, wanted);
+  let reordered = false;
   if (result && result.payloads) {
     Sheets.Spreadsheets.Values.batchUpdate({ valueInputOption: 'USER_ENTERED', data: result.payloads }, SpreadsheetApp.getActiveSpreadsheet().getId());
-    if (layout === 'old') setOldLayoutSparklines_(sheet);
-    else reapplySparklineFormulas(sheet);
+    reordered = true;
   }
+  const t4 = elapsed();
 
-  // 5. 前日比・信用倍率の条件付き書式をまとめる
-  if (layout === 'old') rebuildOldLayoutColorRules_(sheet);
-  else rebuildStockColorRules_(sheet, true); // まとまっていれば何もしない
+  // 5. 列を足した・消した・並べ替えたシートだけ、スパークラインと前日比・信用倍率の条件付き書式を直す
+  // (何も変わっていないシートで毎回作り直すと、1枚に数十秒かかることがあるため)
+  if (reordered || state.needFinish[sheetName]) {
+    if (nearTimeUp()) {
+      state.needFinish[sheetName] = true; // 並べ替えだけ済んだ。次の実行でスパークラインと書式を直す
+      savePastSyncStateIfCurrent_(state);
+      return false;
+    }
+    if (layout === 'old') {
+      setOldLayoutSparklines_(sheet); // 足した列のスパークラインも、昔のレイアウトの形にそろえる
+      rebuildOldLayoutColorRules_(sheet);
+    } else {
+      reapplySparklineFormulas(sheet);
+      rebuildStockColorRules_(sheet, true); // まとまっていれば何もしない
+    }
+    delete state.needFinish[sheetName];
+  }
+  console.log('過去のシート連動 ' + sheetName + ': 列の追加・削除 ' + (t1 - t0) + 'ms / 終値・信用残 ' + (t2 - t1) + 'ms / 週の信用残 ' + (t3 - t2) +
+    'ms / 並べ替え ' + (t4 - t3) + 'ms / スパークライン・書式 ' + (elapsed() - t4) + 'ms');
   return true;
 }
 
