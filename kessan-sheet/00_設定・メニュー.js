@@ -21,6 +21,8 @@ function onOpen() {
     .addItem('来月の予定を作る', 'menuCreateNextMonth')
     .addItem('今月の予定を作り直す', 'menuCreateThisMonth')
     .addItem('月を指定して作る…', 'menuCreateAnyMonth')
+    .addSeparator()
+    .addItem('出典の接続を確かめる', 'menuCheckScheduleSources')
     .addToUi();
 }
 
