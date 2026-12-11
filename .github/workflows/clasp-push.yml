@@ -2,7 +2,8 @@
 # 事前準備: リポジトリの Settings → Secrets and variables → Actions に
 #   CLASPRC_JSON(手元で clasp login したときの ~/.clasprc.json の中身)を登録しておく。
 # stock-sheet/db は統合前の旧版なので対象外。
-# common/ の共通ファイル(祝日の判定など)は、push の前に両方のプロジェクトへ「共通_<名前>.js」としてコピーする。
+# common/ の共通ファイル(祝日の判定など)は、push の前に各プロジェクトへ「共通_<名前>.js」としてコピーする。
+# kessan-sheet は「決算予定」ファイルの Apps Script(決算評価のチャットの担当)。
 name: Apps Script へ反映 (clasp push)
 
 on:
@@ -12,6 +13,7 @@ on:
       - 'stock-sheet/main/**'
       - 'pl-sheet/**'
       - 'common/**'
+      - 'kessan-sheet/**'
   workflow_dispatch: # Actions タブから手動でも実行できる
 
 concurrency:
@@ -25,7 +27,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        project: [stock-sheet/main, pl-sheet]
+        project: [stock-sheet/main, pl-sheet, kessan-sheet]
     steps:
       - uses: actions/checkout@v5
 
