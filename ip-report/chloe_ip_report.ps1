@@ -4,7 +4,7 @@
   使い方:
     初回の設定(送り先URLと合言葉を聞いて、同じフォルダの chloe_ip_report.config.json に保存):
       powershell -NoProfile -ExecutionPolicy Bypass -File .\chloe_ip_report.ps1 -Setup
-    ふだん(タスクスケジューラから、ログオン時＋1時間ごと):
+    ふだん(タスクスケジューラから、ログオン時と毎日 8:00・18:00):
       powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File .\chloe_ip_report.ps1
 
   - IPv6 ではなく IPv4 を取る(IPv4 専用の確認サイトを順に試し、IPv4 の形のものだけ使う)。

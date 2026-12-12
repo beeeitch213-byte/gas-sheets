@@ -9,7 +9,7 @@
 
 ## しくみ
 
-- PC が「ログオン時＋1時間ごと」に `{ token, ip }` を POST する。IPv4 専用の確認サイト(api.ipify.org → ipv4.icanhazip.com → v4.ident.me の順)から取り、IPv4 の形のものだけ使う。
+- PC が「ログオン時と毎日 8:00・18:00」(イラスト作成の時刻にそろえた。2026/12/12 マスターの指示)に `{ token, ip }` を POST する。IPv4 専用の確認サイト(api.ipify.org → ipv4.icanhazip.com → v4.ident.me の順)から取り、IPv4 の形のものだけ使う。
 - 合言葉(スクリプトプロパティ `IP_REPORT_TOKEN`、英数字64文字)が合わないリクエストは何も書かない。
 - 「IP記録」タブ: 列は 日時/IPv4アドレス/前回から変わったか/最終確認日時。新しいものが2行目(上)。
   IP が前回(2行目)と同じなら行を増やさず「最終確認日時」だけ更新する。変わったときだけ1行足す。200行を超えた古い行は消す。
@@ -36,13 +36,15 @@ $ps1 = 'E:\Ai\Chloe\tools\chloe_ip_report.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ps1`""
 $atLogon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $atLogon.Delay = 'PT1M'
-$hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1)
+$morning = New-ScheduledTaskTrigger -Daily -At '08:00'
+$evening = New-ScheduledTaskTrigger -Daily -At '18:00'
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName 'Chloe_IP_Report' -Action $action -Trigger $atLogon, $hourly -Settings $settings -Principal $principal -Description '家の外向けIPv4を学習ノートの「IP記録」に送る'
+Register-ScheduledTask -TaskName 'Chloe_IP_Report' -Action $action -Trigger $atLogon, $morning, $evening -Settings $settings -Principal $principal -Description '家の外向けIPv4を学習ノートの「IP記録」に送る'
 ```
 
 - 「アクセスが拒否されました」と出たら、PowerShell を管理者として開いて同じコマンドを実行する。
+- 登録済みのタスクの時刻だけ変える: 上の `$atLogon`〜`$evening` の行を実行してから `Set-ScheduledTask -TaskName 'Chloe_IP_Report' -Trigger $atLogon, $morning, $evening`。
 - 試しに今すぐ動かす: `Start-ScheduledTask -TaskName 'Chloe_IP_Report'`。結果は `chloe_ip_report.log`。
 - やめる: `Unregister-ScheduledTask -TaskName 'Chloe_IP_Report'`。
 
