@@ -11,7 +11,10 @@ const CAL_MIN_ITEM_ROWS = 2; // 1週の中で、発表を並べる行の最小�
 const US_TIME_NEXT_DAY_EVENTS = ['MSCI', 'FOMC'];
 
 // 会合・経済指標の注意書きに添える、日本時間の目安
-const MACRO_EVENT_NOTES = { 'FOMC': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '日CPI': '(8:30)', '日銀会合': '(昼ごろ)' };
+const MACRO_EVENT_NOTES = {
+  'FOMC': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '米雇用統計': '(日本時間の夜)',
+  '日CPI': '(8:30)', '日雇用統計': '(8:30)', '日銀会合': '(昼ごろ)', '日銀短観': '(8:50)'
+};
 
 const CAL_COLORS = {
   text: '#1f2933', sub: '#5b6670', border: '#c9d1d9',
@@ -47,7 +50,7 @@ function buildKessanMonth_(year, month) {
       warnings.push('JPX の決算発表予定日を取れませんでした(' + e.message + ')。発表日は SBI証券の予定だけです');
     }
 
-    // 会合・経済指標(FOMC・日銀会合・米CPI・日CPI)の新しい日程を「指数イベント」シートに足す
+    // 会合・経済指標(FOMC・日銀会合・CPI・雇用統計・日銀短観)の新しい日程を「指数イベント」シートに足す
     try {
       warnings.push.apply(warnings, updateMacroEvents_(ss).warnings);
     } catch (e) {

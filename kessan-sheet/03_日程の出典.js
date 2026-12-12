@@ -1,31 +1,39 @@
 /**
- * 会合・経済指標(FOMC・日銀会合・米CPI・日CPI)の日程を出典のページから取り、
+ * 会合・経済指標(FOMC・日銀会合・米CPI・日CPI・米雇用統計・日雇用統計・日銀短観)の日程を出典のページから取り、
  * 「指数イベント」シートに無い日程だけを足す。今ある行は消さず、書き換えない。
  * 予定を作るとき(毎月の自動作成・メニュー)に動き、メニュー「会合・経済指標の日程を取り込む」でも動かせる。
  *
- * 出典(どれも Google のサーバーから読めることを 2026/12/11 に確かめた):
- *   FOMC    : federalreserve.gov の会合日程。発表日は2日目(米国の日付。日本では翌日の朝に分かる)
- *   日銀会合 : boj.or.jp の会合日程。発表日は最終日
- *   米CPI   : BLS は Google のサーバーからのアクセスを 403 で断るので、BLS の日程を表にしている US Inflation Calculator を使う
- *             (公式の確認先は OMB「主要経済指標の公表予定」PDF。年ごとに URL が変わるので自動では使わない)
- *   日CPI   : e-Stat の公表予定(統計コード 00200573 の「全国」。数か月先までしか出ていない)
+ * 出典(どれも Google のサーバーから読めることを確かめた):
+ *   FOMC      : federalreserve.gov の会合日程。発表日は2日目(米国の日付。日本では翌日の朝に分かる)
+ *   日銀会合   : boj.or.jp の会合日程。発表日は最終日
+ *   米CPI     : BLS は Google のサーバーからのアクセスを 403 で断るので、BLS の日程を表にしている US Inflation Calculator を使う
+ *   米雇用統計 : 同じ理由で、BLS の公表予定を載せているサウスカロライナ州の労働市場情報(lmi.sc.gov)の「national」の行を使う
+ *               (米国の2つの公式の確認先は OMB「主要経済指標の公表予定」PDF。年ごとに URL が変わるので自動では使わない)
+ *   日CPI     : e-Stat の公表予定(統計コード 00200573 の「全国」。数か月先までしか出ていない)
+ *   日雇用統計 : e-Stat の公表予定(統計コード 00200531 労働力調査の「基本集計」。有効求人倍率も同じ日の 8:30)
+ *   日銀短観   : 日銀「統計データの公表・掲載予定」Excel の「短観／概要及び要旨」の行(12か月分。6・12月下旬に更新)
  */
 
 const MACRO_SOURCES = {
   fomc: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm',
   boj: 'https://www.boj.or.jp/mopo/mpmsche_minu/index.htm',
   usCpi: 'https://www.usinflationcalculator.com/inflation/consumer-price-index-release-schedule/',
-  jpCpi: 'https://www.e-stat.go.jp/release-calendar'
+  usJobs: 'https://lmi.sc.gov/Other-Resources/Release-Calendar',
+  estat: 'https://www.e-stat.go.jp/release-calendar',
+  tankan: 'https://www.boj.or.jp/statistics/outline/tkohyos.xlsx'
 };
-const JP_CPI_TOUKEI_CD = '00200573'; // e-Stat の統計コード(消費者物価指数)
-const JP_CPI_MONTHS_AHEAD = 5;        // e-Stat は今月からこの月数先までを見る
+const ESTAT_TOUKEI = { '日CPI': '00200573', '日雇用統計': '00200531' }; // e-Stat の統計コード(消費者物価指数・労働力調査)
+const ESTAT_MONTHS_AHEAD = 5; // e-Stat は今月からこの月数先までを見る
 const EN_MONTHS_ = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 function menuUpdateMacroEvents() {
-  SpreadsheetApp.getActive().toast('日程を取り込んでいます…', '決算予定', 60);
+  const ss = SpreadsheetApp.getActive();
+  ss.toast('日程を取り込んでいます…', '決算予定', 60);
   try {
-    const r = updateMacroEvents_(SpreadsheetApp.getActive());
-    SpreadsheetApp.getUi().alert(r.summary + (r.warnings.length > 0 ? '\n\n注意:\n' + r.warnings.join('\n') : ''));
+    const r = updateMacroEvents_(ss);
+    // 注意が無ければ右下の通知だけにする(OK を押さなくてよいように)
+    if (r.warnings.length > 0) SpreadsheetApp.getUi().alert(r.summary + '\n\n注意:\n' + r.warnings.join('\n'));
+    else ss.toast(r.summary, '決算予定', 10);
   } catch (e) {
     console.error(e && e.stack || e);
     SpreadsheetApp.getUi().alert('取り込みに失敗しました: ' + (e && e.message || e));
@@ -70,52 +78,60 @@ function updateMacroEvents_(ss) {
   };
 }
 
-/** 4つの出典を読む。戻り値: { byIndex: { 名前: [yyyy-MM-dd, ...](今日以降、昇順) }, urls: { 名前: 出典 }, warnings } */
+/**
+ * 出典を読む。戻り値: { byIndex: { 名前: [yyyy-MM-dd, ...](今日以降、昇順) }, urls: { 名前: 出典 }, warnings }
+ * 各出典の parse は HTTP の応答を受け取り { 名前: [日付...] } を返す。0件の名前は失敗として知らせる
+ */
 function fetchMacroSchedules_(today) {
   const y = +today.slice(0, 4), m = +today.slice(5, 7);
-  const jpMonths = [];
-  for (let i = 0; i <= JP_CPI_MONTHS_AHEAD; i++) {
-    const t = new Date(y, m - 1 + i, 1);
-    jpMonths.push(t.getFullYear() + pad2_(t.getMonth() + 1));
-  }
+  const urls = {
+    'FOMC': MACRO_SOURCES.fomc, '日銀会合': MACRO_SOURCES.boj, '米CPI': MACRO_SOURCES.usCpi, '米雇用統計': MACRO_SOURCES.usJobs,
+    '日CPI': MACRO_SOURCES.estat, '日雇用統計': MACRO_SOURCES.estat, '日銀短観': MACRO_SOURCES.tankan
+  };
+  const one = (index, fn) => r => ({ [index]: fn(r.getContentText()) });
   const jobs = [
-    { index: 'FOMC', url: MACRO_SOURCES.fomc, parse: parseFomcSchedule_ },
-    { index: '日銀会合', url: MACRO_SOURCES.boj, parse: parseBojSchedule_ },
-    { index: '米CPI', url: MACRO_SOURCES.usCpi, parse: parseUsCpiSchedule_ }
-  ].concat(jpMonths.map(ym => ({
-    index: '日CPI', url: MACRO_SOURCES.jpCpi + '?page_month=' + ym + '&toukeiCd=' + JP_CPI_TOUKEI_CD, parse: parseJpCpiSchedule_
-  })));
+    { indexes: ['FOMC'], url: MACRO_SOURCES.fomc, parse: one('FOMC', parseFomcSchedule_) },
+    { indexes: ['日銀会合'], url: MACRO_SOURCES.boj, parse: one('日銀会合', parseBojSchedule_) },
+    { indexes: ['米CPI'], url: MACRO_SOURCES.usCpi, parse: one('米CPI', parseUsCpiSchedule_) },
+    { indexes: ['米雇用統計'], url: MACRO_SOURCES.usJobs, parse: one('米雇用統計', parseUsJobsSchedule_) },
+    { indexes: ['日銀短観'], url: MACRO_SOURCES.tankan, parse: r => ({ '日銀短観': parseTankanSchedule_(r.getBlob()) }) }
+  ];
+  // e-Stat は月ごとのページ(その月の全部の統計)を読む
+  for (let i = 0; i <= ESTAT_MONTHS_AHEAD; i++) {
+    const t = new Date(y, m - 1 + i, 1);
+    jobs.push({ indexes: Object.keys(ESTAT_TOUKEI), url: MACRO_SOURCES.estat + '?page_month=' + t.getFullYear() + pad2_(t.getMonth() + 1), parse: r => parseEstatSchedule_(r.getContentText()) });
+  }
 
   const res = UrlFetchApp.fetchAll(jobs.map(j => ({ url: j.url, muteHttpExceptions: true, followRedirects: true })));
-  const byIndex = {}, failed = {}, warnings = [];
-  const urls = { 'FOMC': MACRO_SOURCES.fomc, '日銀会合': MACRO_SOURCES.boj, '米CPI': MACRO_SOURCES.usCpi, '日CPI': MACRO_SOURCES.jpCpi };
+  const found = {}, failed = {};
   jobs.forEach((j, i) => {
-    if (failed[j.index]) return;
     const code = res[i].getResponseCode();
-    let dates = null;
-    if (code === 200) {
+    let got = null, why = '';
+    if (code !== 200) why = 'HTTP ' + code;
+    else {
       try {
-        dates = j.parse(res[i].getContentText());
+        got = j.parse(res[i]);
       } catch (e) {
-        console.error(j.index, e && e.stack || e);
+        console.error(j.indexes.join('・'), e && e.stack || e);
+        why = 'ページの形が変わったかもしれません';
       }
     }
-    // 日CPI は月ごとに読むので、0件の月があってもよい(ページの形は parseJpCpiSchedule_ が確かめ、全部の月で0件なら下で知らせる)
-    const empty = !dates || (dates.length === 0 && j.index !== '日CPI');
-    if (code !== 200 || empty) {
-      failed[j.index] = true;
-      delete byIndex[j.index];
-      warnings.push(j.index + 'の日程を取れませんでした(' + (code !== 200 ? 'HTTP ' + code : 'ページの形が変わったかもしれません') + ')。' + urls[j.index]);
+    j.indexes.forEach(index => {
+      if (!got) failed[index] = failed[index] || why;
+      else found[index] = (found[index] || []).concat(got[index] || []);
+    });
+  });
+
+  const byIndex = {}, warnings = [];
+  Object.keys(urls).forEach(index => {
+    if (failed[index] || !(found[index] || []).length) {
+      warnings.push(index + 'の日程を取れませんでした(' + (failed[index] || '日程が見つかりません。ページの形が変わったかもしれません') + ')。' + urls[index]);
       return;
     }
-    byIndex[j.index] = (byIndex[j.index] || []).concat(dates);
-  });
-  if (!failed['日CPI'] && !(byIndex['日CPI'] || []).length) warnings.push('日CPIの日程が e-Stat の公表予定に見つかりませんでした。' + urls['日CPI']);
-  Object.keys(byIndex).forEach(k => {
     const uniq = {};
-    byIndex[k].forEach(d => { if (d >= today) uniq[d] = true; });
-    byIndex[k] = Object.keys(uniq).sort();
-    if (byIndex[k].length === 0) delete byIndex[k];
+    found[index].forEach(d => { if (d >= today) uniq[d] = true; });
+    const list = Object.keys(uniq).sort();
+    if (list.length > 0) byIndex[index] = list;
   });
   return { byIndex: byIndex, urls: urls, warnings: warnings };
 }
@@ -195,15 +211,56 @@ function parseUsCpiSchedule_(html) {
   return out;
 }
 
-/** 日CPI(e-Stat の公表予定): 統計コードで絞った一覧から「消費者物価指数 全国」の公表日を返す(東京都区部は除く) */
-function parseJpCpiSchedule_(html) {
+/**
+ * e-Stat の公表予定(1か月分): 日CPI は「消費者物価指数 全国」(東京都区部は除く)、日雇用統計は労働力調査の「基本集計」(詳細集計は除く)。
+ * 戻り値: { 日CPI: [日付...], 日雇用統計: [日付...] }
+ */
+function parseEstatSchedule_(html) {
   if (html.indexOf('stat-announce') < 0) throw new Error('公表予定の一覧が見つからない');
-  const out = [];
+  const out = {};
+  Object.keys(ESTAT_TOUKEI).forEach(k => { out[k] = []; });
   const re = /stat-announce-keisaiday[^>]*>\s*(\d{4}-\d{2}-\d{2})[\s\S]*?data-toukei_cd="(\d+)"[\s\S]*?<a[^>]*>([\s\S]*?)<\/a>/g;
   let m;
   while ((m = re.exec(html)) !== null) {
-    if (m[2] === JP_CPI_TOUKEI_CD && /消費者物価指数\s*全国/.test(m[3])) out.push(m[1]);
+    if (m[2] === ESTAT_TOUKEI['日CPI'] && /消費者物価指数\s*全国/.test(m[3])) out['日CPI'].push(m[1]);
+    if (m[2] === ESTAT_TOUKEI['日雇用統計'] && /基本集計/.test(m[3])) out['日雇用統計'].push(m[1]);
   }
+  return out;
+}
+
+/**
+ * 米雇用統計(lmi.sc.gov の Release Calendar): 年ごとのまとまり(見出し「<span>2027</span>」)の中に
+ * 「January 8: Employment Situation – December 2026 (national)」が並ぶ(state and local の行は除く)
+ */
+function parseUsJobsSchedule_(html) {
+  const out = [];
+  const text = html.replace(/<span>\s*(\d{4})\s*<\/span>/g, '\n@@$1\n').replace(/<\/div>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&#160;|&nbsp;/g, ' ').replace(/&#8211;|&ndash;/g, '-');
+  let year = 0;
+  text.split('\n').forEach(line => {
+    const l = line.trim();
+    const y = l.match(/^@@(\d{4})$/);
+    if (y) { year = +y[1]; return; }
+    const m = l.match(/^([A-Za-z]+)\.?\s+(\d{1,2})\s*:\s*Employment Situation\b.*\(national\)/i);
+    if (!m || !year) return;
+    const mon = enMonthIndex_(m[1]);
+    if (mon >= 0) out.push(year + '-' + pad2_(mon + 1) + '-' + pad2_(+m[2]));
+  });
+  return out;
+}
+
+/** 日銀短観(日銀「統計データの公表・掲載予定」Excel): 「短観」「概要及び要旨」の行に並ぶ日付(Excel の日付の数値) */
+function parseTankanSchedule_(blob) {
+  const files = {};
+  Utilities.unzip(blob.setContentType('application/zip')).forEach(f => { files[f.getName()] = f; });
+  const shared = files['xl/sharedStrings.xml'] ? files['xl/sharedStrings.xml'].getDataAsString('UTF-8') : '';
+  const out = [];
+  Object.keys(files).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).forEach(n => {
+    parseXlsxSheetXml_(files[n].getDataAsString('UTF-8'), shared).forEach(row => {
+      if (!row.some(v => typeof v === 'string' && v.indexOf('短観') !== -1 && v.indexOf('概要及び要旨') !== -1)) return;
+      row.forEach(v => { const d = typeof v === 'number' ? excelDateKey_(v) : ''; if (d) out.push(d); });
+    });
+  });
   return out;
 }
 
