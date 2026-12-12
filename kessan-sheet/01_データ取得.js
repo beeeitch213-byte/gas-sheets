@@ -268,7 +268,7 @@ function readIndexEvents_(ss) {
     sheet.getRange(INDEX_EVENT_SEED.length + 3, 1).setValue(
       '発表日: MSCI・FOMC は米国時間の日付(日本では翌日の朝に分かる)、日経225 は日本の日付。未定なら空欄。' +
       '発効日の前の営業日の大引けが実施日。採用・除外は「コード 銘柄名」を「、」で区切る(日本株だけ)。' +
-      'FOMC・日銀会合・米CPI・日CPI は発効日を空欄にして、発表日だけ入れる(FOMC は米国の結果発表の日付、日銀会合は2日目)。').setFontColor('#666666');
+      '会合・経済指標(FOMC・日銀会合・米CPI・日CPI・米雇用統計・日雇用統計・日銀短観)は発効日を空欄にして、発表日だけ入れる(FOMC は米国の結果発表の日付、日銀会合は2日目)。予定を作るたびに出典から新しい日程を足す。').setFontColor('#666666');
     sheet.autoResizeColumns(1, 4);
   }
   if (sheet.getLastRow() < 2) return [];
