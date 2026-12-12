@@ -12,6 +12,10 @@
  *   日CPI     : e-Stat の公表予定(統計コード 00200573 の「全国」。数か月先までしか出ていない)
  *   日雇用統計 : e-Stat の公表予定(統計コード 00200531 労働力調査の「基本集計」。有効求人倍率も同じ日の 8:30)
  *   日銀短観   : 日銀「統計データの公表・掲載予定」Excel の「短観／概要及び要旨」の行(12か月分。6・12月下旬に更新)
+ *   NVIDIA決算 : NVIDIA のニュースルームで「conference call」を検索し、「NVIDIA Sets Conference Call for … Financial Results」
+ *               (決算の約1か月前に出る)から説明会の日付を取る(米国の日付。米国の引け後なので日本では翌日の朝に分かる)。
+ *               投資家向けサイト(investor.nvidia.com)は Google のサーバーからのアクセスを 403 で断る
+ * ISM製造業景況指数と権利付き最終日は、計算で決まるので出典を使わない(02_カレンダー.js)
  */
 
 const MACRO_SOURCES = {
@@ -20,8 +24,10 @@ const MACRO_SOURCES = {
   usCpi: 'https://www.usinflationcalculator.com/inflation/consumer-price-index-release-schedule/',
   usJobs: 'https://lmi.sc.gov/Other-Resources/Release-Calendar',
   estat: 'https://www.e-stat.go.jp/release-calendar',
-  tankan: 'https://www.boj.or.jp/statistics/outline/tkohyos.xlsx'
+  tankan: 'https://www.boj.or.jp/statistics/outline/tkohyos.xlsx',
+  nvidia: 'https://nvidianews.nvidia.com/news?q=conference%20call'
 };
+const NVIDIA_NEWS_BASE = 'https://nvidianews.nvidia.com';
 const ESTAT_TOUKEI = { '日CPI': '00200573', '日雇用統計': '00200531' }; // e-Stat の統計コード(消費者物価指数・労働力調査)
 const ESTAT_MONTHS_AHEAD = 5; // e-Stat は今月からこの月数先までを見る
 const EN_MONTHS_ = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -86,7 +92,7 @@ function fetchMacroSchedules_(today) {
   const y = +today.slice(0, 4), m = +today.slice(5, 7);
   const urls = {
     'FOMC': MACRO_SOURCES.fomc, '日銀会合': MACRO_SOURCES.boj, '米CPI': MACRO_SOURCES.usCpi, '米雇用統計': MACRO_SOURCES.usJobs,
-    '日CPI': MACRO_SOURCES.estat, '日雇用統計': MACRO_SOURCES.estat, '日銀短観': MACRO_SOURCES.tankan
+    '日CPI': MACRO_SOURCES.estat, '日雇用統計': MACRO_SOURCES.estat, '日銀短観': MACRO_SOURCES.tankan, 'NVIDIA決算': MACRO_SOURCES.nvidia
   };
   const one = (index, fn) => r => ({ [index]: fn(r.getContentText()) });
   const jobs = [
@@ -94,7 +100,8 @@ function fetchMacroSchedules_(today) {
     { indexes: ['日銀会合'], url: MACRO_SOURCES.boj, parse: one('日銀会合', parseBojSchedule_) },
     { indexes: ['米CPI'], url: MACRO_SOURCES.usCpi, parse: one('米CPI', parseUsCpiSchedule_) },
     { indexes: ['米雇用統計'], url: MACRO_SOURCES.usJobs, parse: one('米雇用統計', parseUsJobsSchedule_) },
-    { indexes: ['日銀短観'], url: MACRO_SOURCES.tankan, parse: r => ({ '日銀短観': parseTankanSchedule_(r.getBlob()) }) }
+    { indexes: ['日銀短観'], url: MACRO_SOURCES.tankan, parse: r => ({ '日銀短観': parseTankanSchedule_(r.getBlob()) }) },
+    { indexes: ['NVIDIA決算'], url: MACRO_SOURCES.nvidia, parse: one('NVIDIA決算', fetchNvidiaEarningsDates_) }
   ];
   // e-Stat は月ごとのページ(その月の全部の統計)を読む
   for (let i = 0; i <= ESTAT_MONTHS_AHEAD; i++) {
@@ -260,6 +267,31 @@ function parseTankanSchedule_(blob) {
       if (!row.some(v => typeof v === 'string' && v.indexOf('短観') !== -1 && v.indexOf('概要及び要旨') !== -1)) return;
       row.forEach(v => { const d = typeof v === 'number' ? excelDateKey_(v) : ''; if (d) out.push(d); });
     });
+  });
+  return out;
+}
+
+/**
+ * NVIDIA決算: ニュースルームの検索結果から「nvidia-sets-conference-call-for-…-financial-results」のリリースを開き、
+ * 「October 28, 2026 NVIDIA will host a conference call on Tuesday, November 17, at 2 p.m. PT」から説明会の日付を取る
+ * (年はリリースの日付の年。説明会の月がリリースの月より前なら翌年)。過去のリリースの日付も返すが、今日より前は呼び出し元で捨てる
+ */
+function fetchNvidiaEarningsDates_(searchHtml) {
+  const links = {};
+  const re = /href="(\/news\/nvidia-sets-conference-call-for-[a-z-]*financial-results[^"]*)"/g;
+  let m;
+  while ((m = re.exec(searchHtml)) !== null) links[m[1]] = true;
+  const paths = Object.keys(links);
+  if (paths.length === 0) throw new Error('説明会のリリースが見つからない');
+  const out = [];
+  UrlFetchApp.fetchAll(paths.map(p => ({ url: NVIDIA_NEWS_BASE + p, muteHttpExceptions: true }))).forEach(r => {
+    if (r.getResponseCode() !== 200) return;
+    const text = r.getContentText().replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+    const d = text.match(/([A-Z][a-z]+)\.? (\d{1,2}), (\d{4}) NVIDIA will host a conference call on [A-Za-z]+, ([A-Z][a-z]+)\.? (\d{1,2})/);
+    if (!d) return;
+    const relMon = enMonthIndex_(d[1]), callMon = enMonthIndex_(d[4]);
+    if (relMon < 0 || callMon < 0) return;
+    out.push((+d[3] + (callMon < relMon ? 1 : 0)) + '-' + pad2_(callMon + 1) + '-' + pad2_(+d[5]));
   });
   return out;
 }

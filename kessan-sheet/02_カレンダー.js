@@ -8,11 +8,11 @@ const CAL_WEEKEND_WIDTH = 44; // 土日の列の幅(px)。日付が入る最小�
 const CAL_MIN_ITEM_ROWS = 2; // 1週の中で、発表を並べる行の最小数
 
 // 米国時間に発表され、日本では翌日の朝に結果が分かるもの(「指数イベント」シートの発表日は米国の日付)
-const US_TIME_NEXT_DAY_EVENTS = ['MSCI', 'FOMC'];
+const US_TIME_NEXT_DAY_EVENTS = ['MSCI', 'FOMC', 'NVIDIA決算'];
 
 // 会合・経済指標の注意書きに添える、日本時間の目安
 const MACRO_EVENT_NOTES = {
-  'FOMC': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '米雇用統計': '(日本時間の夜)',
+  'FOMC': '(日本時間の朝)', 'NVIDIA決算': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '米雇用統計': '(日本時間の夜)', 'ISM製造業': '(日本時間の深夜。計算した目安)',
   '日CPI': '(8:30)', '日雇用統計': '(8:30)', '日銀会合': '(昼ごろ)', '日銀短観': '(8:50)'
 };
 
@@ -155,6 +155,20 @@ function sqDateOf_(year, month, isClosed) {
 }
 
 /** その日より前の営業日 */
+/**
+ * ISM製造業景況指数の公表日の目安: 米国の第1営業日(米国時間 10:00)。1月だけは第2営業日(2023〜2026年の実績)。
+ * 公式の予定表(ismworld.org)はロボット対策で読めないので計算する。月の初めにかかる米国の祝日は、
+ * 元日(日曜なら翌月曜が振替)とレイバーデー(9月第1月曜)だけ
+ */
+function ismReleaseDateOf_(year, month) {
+  const d = new Date(year, month - 1, 1);
+  const usHoliday = x => (x.getMonth() === 0 && (x.getDate() === 1 || (x.getDate() === 2 && x.getDay() === 1))) ||
+    (x.getMonth() === 8 && x.getDay() === 1 && x.getDate() <= 7);
+  const closed = x => x.getDay() === 0 || x.getDay() === 6 || usHoliday(x);
+  while (closed(d)) d.setDate(d.getDate() + 1);
+  if (month === 1) do d.setDate(d.getDate() + 1); while (closed(d));
+  return d;
+}
 function prevOpenDay_(date, isClosed) {
   const d = new Date(date.getTime());
   do d.setDate(d.getDate() - 1); while (isClosed(d));
@@ -177,7 +191,7 @@ function buildMonthModel_(p) {
 
   // 指数イベント: 日付ごとの印と、注意書き。
   // 発効日がある行は指数の定期見直し(発表と実施の印)、発効日が無い行は会合・経済指標(その日だけの印)
-  const C_MARK = { review: C.index, macro: C.macro };
+  const C_MARK = { review: C.index, macro: C.macro, market: C.sq };
   const marks = {}, indexNotes = [], macroNotes = [];
   const monthStart = new Date(p.year, p.month - 1, 1);
   const addMark = (d, label, kind) => (marks[kessanDateKey_(d)] = marks[kessanDateKey_(d)] || []).push({ label: label, color: C_MARK[kind] });
@@ -213,6 +227,13 @@ function buildMonthModel_(p) {
     }
     indexNotes.push(runs);
   });
+  // 計算で決まるもの: ISM製造業景況指数(米国の第1営業日)と、権利付き最終日(月末の営業日の2営業日前)
+  const ismDay = ismReleaseDateOf_(p.year, p.month);
+  addMark(ismDay, 'ISM製造業', 'macro');
+  macroNotes.push({ key: kessanDateKey_(ismDay), text: 'ISM製造業 ' + shortDate_(kessanDateKey_(ismDay)) + MACRO_EVENT_NOTES['ISM製造業'] });
+  const lastOpenDay = prevOpenDay_(new Date(p.year, p.month, 1), p.isClosed);
+  addMark(prevOpenDay_(prevOpenDay_(lastOpenDay, p.isClosed), p.isClosed), '権利付最終', 'market');
+
   if (macroNotes.length > 0) {
     macroNotes.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     indexNotes.push([{ t: '会合・経済指標: ', bold: true }, { t: macroNotes.map(n => n.text).join('、') }]);
