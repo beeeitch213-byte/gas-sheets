@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style>
+  /* 画像は 390×844(CSS ピクセル)を3倍にして 1170×2532 にする */
+  :root {
+    --ink: #1f2933; --sub: #5b6670; --line: #e3e8ee; --navy: #24364a;
+    --sat: #2f5d8a; --sun: #b03a3a; --event: #fff4dc; --tbd: #7b8794; --tbd-bg: #eef1f4; --code: #6b7580;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f6f8; font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', sans-serif; color: var(--ink); }
+  #status { padding: 10px 14px; font-size: 13px; color: var(--sub); }
+  #result { padding: 0 14px 14px; font-size: 13px; }
+  #result .thumbs { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+  #result img { width: 120px; border: 1px solid var(--line); border-radius: 6px; }
+  #result a { color: #1a5fb4; }
+  #pages { padding: 0 0 14px 14px; }
+
+  .page { width: 390px; height: 844px; background: #fff; display: flex; flex-direction: column; margin-bottom: 14px; overflow: hidden; }
+  .head { background: var(--navy); color: #fff; padding: 22px 20px 16px; position: relative; }
+  .head .label { font-size: 11px; letter-spacing: .12em; opacity: .75; }
+  .head .title { font-size: 28px; font-weight: 700; line-height: 1.25; margin-top: 2px; }
+  .head .sub { font-size: 11px; opacity: .8; margin-top: 6px; }
+  .head .pageno { position: absolute; right: 20px; top: 22px; font-size: 11px; opacity: .75; }
+  .head.small { padding: 14px 20px 12px; }
+  .head.small .title { font-size: 18px; }
+
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); padding: 10px 14px 6px; gap: 3px; }
+  .grid .dow { text-align: center; font-size: 10px; font-weight: 700; color: var(--sub); padding-bottom: 2px; }
+  .grid .dow.sat { color: var(--sat); } .grid .dow.sun { color: var(--sun); }
+  .grid .cell { height: 36px; border-radius: 6px; text-align: center; padding-top: 3px; background: #fafbfc; }
+  .grid .cell.empty { background: transparent; }
+  .grid .cell.closed { background: #f3f4f6; }
+  .grid .cell.holiday { background: #fbf0f0; }
+  .grid .num { font-size: 13px; font-weight: 700; line-height: 1.1; }
+  .grid .num.sat { color: var(--sat); } .grid .num.sun { color: var(--sun); }
+  .grid .dots { display: flex; justify-content: center; gap: 2px; margin-top: 3px; height: 6px; }
+  .grid .dot { width: 5px; height: 5px; border-radius: 50%; }
+  .grid .count { display: inline-block; margin-top: 2px; font-size: 9px; font-weight: 700; color: #fff; background: #d97706; border-radius: 7px; padding: 0 5px; line-height: 13px; }
+  .grid .cell.has { background: #fff7e8; }
+
+  .body { flex: 1; overflow: hidden; padding: 4px 14px 0; }
+  .day { display: flex; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+  .day .date { width: 40px; flex: none; text-align: center; }
+  .day .date .d { font-size: 20px; font-weight: 700; line-height: 1.1; }
+  .day .date .w { font-size: 10px; color: var(--sub); }
+  .day .date.sat .d, .day .date.sat .w { color: var(--sat); }
+  .day .date.sun .d, .day .date.sun .w { color: var(--sun); }
+  .day .main { flex: 1; min-width: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 3px; }
+  .chip { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; line-height: 15px; }
+  .holi { font-size: 10px; color: var(--sun); margin-bottom: 3px; }
+  .chip .tm { font-weight: 500; margin-left: 4px; opacity: .85; }
+  .closedline { padding: 0 18px 4px; font-size: 10px; color: var(--sun); }
+  .ev { display: flex; align-items: baseline; gap: 6px; font-size: 13px; line-height: 1.55; }
+  .ev .t { width: 40px; flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ev .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .c { font-size: 10px; color: var(--code); flex: none; }
+  .ev.tbd { color: var(--tbd); } .ev.tbd .t { font-weight: 500; }
+  .notes { padding: 10px 4px 0; font-size: 10px; line-height: 1.5; color: var(--sub); }
+  .notes div { margin-bottom: 4px; }
+  .foot { padding: 8px 20px 12px; font-size: 9px; color: #9aa5b1; text-align: right; }
+</style>
+</head>
+<body>
+<div id="status">カレンダーを描いています…</div>
+<div id="result"></div>
+<div id="pages"></div>
+<script>
+  const INPUT = <?!= dataJson ?>;
+  const D = INPUT.data;
+  const DOW = ['月', '火', '水', '木', '金', '土', '日'];
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function header(full) {
+    const h = el('div', 'head' + (full ? '' : ' small'));
+    if (full) h.appendChild(el('div', 'label', '決算発表スケジュール'));
+    h.appendChild(el('div', 'title', D.year + '年' + D.month + '月' + (full ? '' : '(つづき)')));
+    if (full) h.appendChild(el('div', 'sub', D.targets + '銘柄のうち ' + D.count + '銘柄が発表 ・ ' + D.now + ' 時点'));
+    h.appendChild(el('div', 'pageno', ''));
+    return h;
+  }
+
+  function miniGrid() {
+    const g = el('div', 'grid');
+    DOW.forEach((w, i) => g.appendChild(el('div', 'dow' + (i === 5 ? ' sat' : i === 6 ? ' sun' : ''), w)));
+    for (let i = 0; i < D.days[0].dow; i++) g.appendChild(el('div', 'cell empty'));
+    D.days.forEach(d => {
+      const weekend = d.dow >= 5;
+      const c = el('div', 'cell' + (d.events.length ? ' has' : weekend ? ' closed' : d.closed ? ' holiday' : ''));
+      c.appendChild(el('div', 'num' + (d.dow === 5 ? ' sat' : (d.dow === 6 || d.closed) ? ' sun' : ''), d.day));
+      if (d.events.length) c.appendChild(el('span', 'count', d.events.length));
+      else {
+        const dots = el('div', 'dots');
+        d.marks.slice(0, 4).forEach(m => { const x = el('span', 'dot'); x.style.background = m.color; dots.appendChild(x); });
+        c.appendChild(dots);
+      }
+      g.appendChild(c);
+    });
+    return g;
+  }
+
+  function dayBlock(d) {
+    const b = el('div', 'day');
+    const date = el('div', 'date' + (d.dow === 5 ? ' sat' : (d.dow === 6 || d.closed) ? ' sun' : ''));
+    date.appendChild(el('div', 'd', d.day));
+    date.appendChild(el('div', 'w', DOW[d.dow]));
+    b.appendChild(date);
+    const main = el('div', 'main');
+    if (d.holiday || (d.closed && d.dow < 5)) main.appendChild(el('div', 'holi', d.holiday || '休場'));
+    if (d.marks.length) {
+      const chips = el('div', 'chips');
+      d.marks.forEach(m => {
+        const c = el('span', 'chip', m.label);
+        if (m.time) c.appendChild(el('span', 'tm', m.time));
+        c.style.color = m.color;
+        chips.appendChild(c);
+      });
+      main.appendChild(chips);
+    }
+    d.events.forEach(e => {
+      const r = el('div', 'ev' + (e.time === '未定' ? ' tbd' : ''));
+      r.appendChild(el('span', 't', e.time));
+      r.appendChild(el('span', 'n', e.name));
+      r.appendChild(el('span', 'c', e.code));
+      main.appendChild(r);
+    });
+    b.appendChild(main);
+    return b;
+  }
+
+  function buildPages() {
+    const root = document.getElementById('pages');
+    const pages = [];
+    let body;
+    const newPage = () => {
+      const p = el('div', 'page');
+      p.appendChild(header(pages.length === 0));
+      if (pages.length === 0) {
+        p.appendChild(miniGrid());
+        // 平日の休場日は一覧に並べず、カレンダーの下に1行でまとめる
+        const closed = D.days.filter(d => d.closed && d.dow < 5).map(d => d.day + '日' + (d.holiday ? '(' + d.holiday + ')' : ''));
+        if (closed.length) p.appendChild(el('div', 'closedline', '休場: ' + closed.join('、')));
+      }
+      body = el('div', 'body');
+      p.appendChild(body);
+      p.appendChild(el('div', 'foot', '決算予定'));
+      root.appendChild(p);
+      pages.push(p);
+    };
+    const add = block => {
+      body.appendChild(block);
+      if (body.scrollHeight > body.clientHeight && body.children.length > 1) {
+        body.removeChild(block);
+        newPage();
+        body.appendChild(block);
+      }
+    };
+    newPage();
+    const shown = D.days.filter(d => d.events.length || d.marks.length);
+    if (shown.length === 0) add(el('div', 'notes', 'この月に発表する銘柄・イベントはありません'));
+    shown.forEach(d => add(dayBlock(d)));
+    if (D.notes.length) {
+      const n = el('div', 'notes');
+      D.notes.forEach(t => n.appendChild(el('div', null, t)));
+      add(n);
+    }
+    if (pages.length > 1) pages.forEach((p, i) => { p.querySelector('.pageno').textContent = (i + 1) + ' / ' + pages.length; });
+    return pages;
+  }
+
+  async function run() {
+    const status = document.getElementById('status');
+    try {
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      const pages = buildPages();
+      status.textContent = '画像にしています…(' + pages.length + '枚)';
+      const pngs = [];
+      for (const p of pages) {
+        const canvas = await html2canvas(p, { scale: 3, backgroundColor: '#ffffff', width: 390, height: 844, scrollX: 0, scrollY: -window.scrollY });
+        pngs.push(canvas.toDataURL('image/png').split(',')[1]);
+      }
+      status.textContent = 'ドライブに保存しています…';
+      google.script.run
+        .withSuccessHandler(r => {
+          status.textContent = '保存しました(フォルダ「決算予定_スマホ」)';
+          const res = document.getElementById('result');
+          const thumbs = el('div', 'thumbs');
+          pngs.forEach(b64 => { const img = el('img'); img.src = 'data:image/png;base64,' + b64; thumbs.appendChild(img); });
+          res.appendChild(thumbs);
+          r.files.forEach(f => {
+            const a = el('a', null, f.name); a.href = f.url; a.target = '_blank';
+            const line = el('div'); line.appendChild(a); res.appendChild(line);
+          });
+          const fa = el('a', null, 'フォルダを開く'); fa.href = r.folderUrl; fa.target = '_blank';
+          const line = el('div'); line.style.marginTop = '6px'; line.appendChild(fa); res.appendChild(line);
+          document.getElementById('pages').style.display = 'none';
+        })
+        .withFailureHandler(e => { status.textContent = '保存に失敗しました: ' + (e && e.message || e); })
+        .savePhoneImages(INPUT.sheetName, pngs);
+    } catch (e) {
+      status.textContent = '画像にできませんでした: ' + (e && e.message || e);
+    }
+  }
+  run();
+</script>
+</body>
+</html>
