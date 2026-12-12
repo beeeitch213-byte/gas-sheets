@@ -2,3 +2,6 @@
 stock-sheet/main/共通_*.js
 pl-sheet/共通_*.js
 kessan-sheet/共通_*.js
+# ip-report の PC 側の設定(送り先URL・合言葉)とログ。リポジトリに入れない
+ip-report/*.config.json
+ip-report/*.log
