@@ -31,7 +31,11 @@ function fetchSbiSchedules_(codes) {
   const page = UrlFetchApp.fetch(SBI_PAGE_URL, { muteHttpExceptions: true });
   if (page.getResponseCode() !== 200) throw new Error('ページの取得に失敗(HTTP ' + page.getResponseCode() + ')');
   const m = page.getContentText('Shift_JIS').match(/ANNOUNCE_INFO_PARAM\s*=\s*'([^']+)'/);
-  if (!m) throw new Error('ページに ANNOUNCE_INFO_PARAM が見つかりません');
+  if (!m) {
+    // メンテナンス中はお知らせのページ(UTF-8)に飛ばされる
+    if (page.getContentText('UTF-8').indexOf('メンテナンス') !== -1) throw new Error('SBI証券がメンテナンス中でした。終わってから作り直してください');
+    throw new Error('ページに ANNOUNCE_INFO_PARAM が見つかりません');
+  }
 
   const result = {};
   for (let i = 0; i < codes.length; i += FETCH_BATCH_SIZE) {

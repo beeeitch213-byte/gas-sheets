@@ -58,7 +58,9 @@ function runFromMenu_(fn) {
   const ss = SpreadsheetApp.getActive();
   ss.toast('作成中です(30秒ほどかかります)…', '決算予定', 60);
   try {
-    SpreadsheetApp.getUi().alert(fn());
+    // 結果は右下の通知で知らせる(OK を押さなくてよいように)。注意はカレンダーの下の注意書きにも出ている
+    const parts = String(fn()).split('\n\n注意:');
+    ss.toast(parts[0] + (parts.length > 1 ? '\n注意があります(カレンダーの下の注意書きを見てください)' : ''), '決算予定', 10);
   } catch (e) {
     console.error(e && e.stack || e);
     SpreadsheetApp.getUi().alert('作成に失敗しました: ' + (e && e.message || e));
