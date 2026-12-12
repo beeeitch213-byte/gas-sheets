@@ -68,6 +68,7 @@ function buildKessanMonth_(year, month) {
     });
     const sheetName = year + '年' + month + '月';
     writeModelToSheet_(ss, sheetName, model);
+    savePhoneData_(ss, sheetName, model.phone);
 
     return sheetName + 'のシートを作りました。対象' + targets.length + '銘柄のうち、' + month + '月に発表するのは' +
       schedule.events.length + '銘柄です' + (warnings.length > 0 ? '。\n\n注意:\n' + warnings.join('\n') : '');
@@ -194,7 +195,9 @@ function buildMonthModel_(p) {
   const C_MARK = { review: C.index, macro: C.macro, market: C.sq };
   const marks = {}, indexNotes = [], macroNotes = [];
   const monthStart = new Date(p.year, p.month - 1, 1);
-  const addMark = (d, label, kind) => (marks[kessanDateKey_(d)] = marks[kessanDateKey_(d)] || []).push({ label: label, color: C_MARK[kind] });
+  const addMark = (d, label, kind, time) => (marks[kessanDateKey_(d)] = marks[kessanDateKey_(d)] || []).push({ label: label, color: C_MARK[kind], time: time || '' });
+  // スマホ用の画像で印に添える時刻の目安(「(日本時間の朝)」→「朝」)
+  const macroTimeOf = index => (MACRO_EVENT_NOTES[index] || '').replace(/^\(|\)$/g, '').replace(/^日本時間の/, '').replace(/。.*$/, '');
   p.indexEvents.forEach(e => {
     // 遠い先の回は見ない(休場日の判定で、祝日がまだ出ていない年を調べに行かないため)
     if (Math.abs(parseDateKey_(e.effective || e.announce) - monthStart) > 75 * 86400000) return;
@@ -204,7 +207,7 @@ function buildMonthModel_(p) {
 
     if (!e.effective) {
       if (!inMonth(announceDay)) return;
-      addMark(announceDay, e.index, 'macro');
+      addMark(announceDay, e.index, 'macro', macroTimeOf(e.index));
       macroNotes.push({ key: kessanDateKey_(announceDay), text: e.index + ' ' + shortDate_(kessanDateKey_(announceDay)) + (MACRO_EVENT_NOTES[e.index] || '') });
       return;
     }
@@ -229,14 +232,15 @@ function buildMonthModel_(p) {
   });
   // 計算で決まるもの: ISM製造業景況指数(米国の第1営業日)と、権利付き最終日(月末の営業日の2営業日前)
   const ismDay = ismReleaseDateOf_(p.year, p.month);
-  addMark(ismDay, 'ISM製造業', 'macro');
+  addMark(ismDay, 'ISM製造業', 'macro', macroTimeOf('ISM製造業'));
   macroNotes.push({ key: kessanDateKey_(ismDay), text: 'ISM製造業 ' + shortDate_(kessanDateKey_(ismDay)) + MACRO_EVENT_NOTES['ISM製造業'] });
   const lastOpenDay = prevOpenDay_(new Date(p.year, p.month, 1), p.isClosed);
   addMark(prevOpenDay_(prevOpenDay_(lastOpenDay, p.isClosed), p.isClosed), '権利付最終', 'market');
 
+  let macroNoteRuns = null;
   if (macroNotes.length > 0) {
     macroNotes.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-    indexNotes.push([{ t: '会合・経済指標: ', bold: true }, { t: macroNotes.map(n => n.text).join('、') }]);
+    indexNotes.push(macroNoteRuns = [{ t: '会合・経済指標: ', bold: true }, { t: macroNotes.map(n => n.text).join('、') }]);
   }
 
   // 見出し
@@ -303,9 +307,24 @@ function buildMonthModel_(p) {
   const vague = p.schedule.unknown.filter(u => /日付は未確定/.test(u.info)).map(u => u.name + '(' + u.info.replace(/^SBI: |\(日付は未確定\)$/g, '') + ')');
   if (vague.length > 0) notes.push([{ t: '日付が未確定: ', bold: true }, { t: vague.join('・') }]);
   const tbd = p.schedule.events.filter(e => e.time === '未定').map(e => e.name);
-  if (tbd.length > 0) notes.push([{ t: '時刻が未定: ', bold: true }, { t: tbd.join('・') }]);
+  const tbdRuns = tbd.length > 0 ? [{ t: '時刻が未定: ', bold: true }, { t: tbd.join('・') }] : null;
+  if (tbdRuns) notes.push(tbdRuns);
   if (p.csvFailed) notes.push([{ t: '注意: ', bold: true }, { t: '内閣府の祝日 CSV が取れなかったため、祝日が抜けている可能性があります' }]);
   p.warnings.forEach(w => notes.push([{ t: '注意: ', bold: true, color: C.holiday }, { t: w }]));
+
+  // スマホ用の画像(04_スマホ画像.js)に渡すデータ: その月の日ごとの印と発表、注意書き(文字だけ)
+  model.phone = {
+    year: p.year, month: p.month, now: p.now, targets: p.targets.length, count: p.schedule.events.length,
+    days: [], notes: notes.filter(runs => runs !== macroNoteRuns && runs !== tbdRuns).map(runs => runs.map(r => r.t).join('')) // 会合・経済指標の時刻は印に、未定は一覧に出るので省く
+  };
+  for (let d = new Date(first.getTime()); d.getMonth() === p.month - 1; d.setDate(d.getDate() + 1)) {
+    const key = kessanDateKey_(d);
+    const dayMarks = (key === sq ? [{ label: sqLabel, color: C.sq }] : []).concat(marks[key] || []);
+    model.phone.days.push({
+      day: d.getDate(), dow: (d.getDay() + 6) % 7, closed: p.isClosed(d), holiday: p.holidayName(d),
+      marks: dayMarks, events: (byDate[key] || []).map(e => ({ time: e.time, name: e.name, code: e.code }))
+    });
+  }
   row++;
   notes.forEach(runs => {
     set(row, 1, { runs: runs.map(r => Object.assign({ size: 9 }, r)), wrap: true });
