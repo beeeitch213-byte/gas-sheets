@@ -18,16 +18,20 @@ function checkEarningsSources_() {
   const sheet = ss.getSheetByName('_出典確認') || ss.insertSheet('_出典確認');
   sheet.clear();
   sheet.appendRow(['出典', '結果', '秒', 'URL']);
-  // Nasdaq の決算カレンダー API は Google のサーバーからだとタイムアウトしたので外した(2026/12/13)
+  // Nasdaq の決算カレンダー API は Google のサーバーからだとタイムアウトしたので外した(2026/12/13)。
+  // 1回目で読めた Samsung・Intel・KLA・Microsoft と、読めなかった TSMC・ASML・SK hynix は外し、残りの会社の IR ページを確かめる
   const sources = [
-    { name: 'Samsung IR(決算の予定)', url: 'https://www.samsung.com/global/ir/ir-events-presentations/events/', keyword: 'Earnings Conference Call' },
-    { name: 'AMD IR(IR カレンダー)', url: 'https://ir.amd.com/news-events/ir-calendar', keyword: 'Earnings' },
-    { name: 'Intel IR(IR カレンダー)', url: 'https://www.intc.com/news-events/ir-calendar', keyword: 'Earnings' },
-    { name: 'KLA IR(IR カレンダー)', url: 'https://ir.kla.com/news-events/ir-calendar', keyword: 'Earnings' },
-    { name: 'Microsoft IR(イベント)', url: 'https://www.microsoft.com/en-us/investor/events/default', keyword: 'Earnings' },
-    { name: 'TSMC IR(四半期決算)', url: 'https://investor.tsmc.com/english/quarterly-results', keyword: 'Conference' },
-    { name: 'ASML IR(決算の予定)', url: 'https://www.asml.com/en/investors/financial-calendar', keyword: 'results' },
-    { name: 'SK hynix IR', url: 'https://www.skhynix.com/ir/UI-FR-IR07/', keyword: 'Earnings' }
+    { name: 'Micron', url: 'https://investors.micron.com/events-and-presentations', keyword: 'Earnings' },
+    { name: 'Broadcom', url: 'https://investors.broadcom.com/news-events/events', keyword: 'Earnings' },
+    { name: 'Alphabet', url: 'https://abc.xyz/investor/', keyword: 'Earnings' },
+    { name: 'Meta', url: 'https://investor.atmeta.com/investor-events/', keyword: 'Earnings' },
+    { name: 'Amazon', url: 'https://ir.aboutamazon.com/events/default.aspx', keyword: 'Earnings' },
+    { name: 'Applied Materials', url: 'https://ir.appliedmaterials.com/events-and-presentations', keyword: 'Earnings' },
+    { name: 'Lam Research', url: 'https://investor.lamresearch.com/events-and-presentations', keyword: 'Earnings' },
+    { name: 'Texas Instruments', url: 'https://investor.ti.com/events-and-presentations', keyword: 'Earnings' },
+    { name: 'Qualcomm', url: 'https://investor.qualcomm.com/news-events/events', keyword: 'Earnings' },
+    { name: 'Arm', url: 'https://investors.arm.com/news-events/events', keyword: 'Earnings' },
+    { name: 'AMD(IR カレンダー、2回目)', url: 'https://ir.amd.com/news-events/ir-calendar', keyword: 'Financial Results' }
   ];
   const lines = sources.map(s => {
     const start = Date.now();
