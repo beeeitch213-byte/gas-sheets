@@ -2,7 +2,7 @@
 function showChartForActiveCell() {
   const sheet = SpreadsheetApp.getActiveSheet();
 
-  if (sheet.getName() === TEMPLATE_SHEET_NAME || sheet.getName() === DB_SHEET_NAME) {
+  if (isTemplateSheetName_(sheet.getName()) || isDbSheetName_(sheet.getName())) {
     SpreadsheetApp.getUi().alert('このシートでは実行できません。当月シートで実行してください。');
     return;
   }
@@ -112,7 +112,7 @@ function filterChartRowsByPeriod_(points, chartRows, periodDays) {
 /** 指定銘柄の終値の全履歴(DB全期間)を、日付昇順のpoints配列とタイトル文字列で返す。 */
 function fetchStockRawPoints_(code) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const dbSheet = ss.getSheetByName(DB_SHEET_NAME);
+  const dbSheet = getNamedSheet_(ss, DB_SHEET_NAME);
 
   if (!dbSheet) {
     throw new Error('データベースシートがまだ存在しません');

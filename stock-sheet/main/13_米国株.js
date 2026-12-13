@@ -1,17 +1,16 @@
 // ==== 米国株(米株の月次シート) ====
-// 米国株の終値・前日比・売買代金を、日本株とは別の月次シート「{月}月{西暦下2桁}年_米」(例: 12月26年_米)に入れる。
+// 米国株の終値・前日比・売買代金を、日本株とは別の月次シート「US {月}/{西暦下2桁}」(例: US 12/26)に入れる。
 //  ・行は米国の取引日(6〜36行目=1〜31日)。米国の休場日(土日・NYSE の休場日)は、日本株と同じく文字を入れずグレーで塗る
 //  ・終値はドル、前日比は前の取引日の終値からの変化率、売買代金は 終値×出来高 を百万ドルにしたもの
 //  ・前日比の基準は通常取引の終値(現地16:00、日本時間で冬は翌朝6:00・夏は翌朝5:00)。プレ・アフター・夜間取引は入れない
-//  ・銘柄の一覧は「テンプレート_米」が元。銘柄の追加・削除はテンプレートと米株の月次シートの全部に行う
+//  ・銘柄の一覧は「TP US」が元。銘柄の追加・削除はテンプレートと米株の月次シートの全部に行う
 //  ・データは Yahoo のチャート API(日本株と同じ。ティッカーに .T を付けない)
 // 時間主導トリガー updateUsDailyClose を毎朝7時台に動かす(米国の大引けのあと)。
 // 新しい月の最初の取引日の分を入れるときに、その月のシートをテンプレートから作る。
-// 日本株のシート(名前が「{月}月{年}年」ちょうど)とは名前が違うので、日本株の処理(過去のシート連動など)には入らない。
+// 日本株のシート(JP 12/26)とは名前が違うので、日本株の処理(過去のシート連動など)には入らない。
+// シートの並び: TP JP・TP US の右に、新しい月ほど左。同じ月は JP・US の順(US は JP のすぐ右に置く)。
 
-const US_SHEET_SUFFIX = '_米';
-
-const US_TEMPLATE_SHEET_NAME = 'テンプレート_米';
+const US_TEMPLATE_SHEET_NAME = 'TP US';
 
 const US_STOCK_START_COL = 3; // 米株はC列から3列単位(終値・前日比・売買代金)
 
@@ -99,12 +98,12 @@ function usLastCompletedSession_(now) {
 // ---- シート ----
 
 function usMonthSheetName_(year, month) {
-  return month + '月' + String(year).slice(-2) + '年' + US_SHEET_SUFFIX;
+  return 'US ' + month + '/' + String(year).slice(-2);
 }
 
-/** 「12月26年_米」→ {year, month}。米株の月次シートでなければ null */
+/** 「US 12/26」→ {year, month}。米株の月次シートでなければ null */
 function parseUsMonthSheetName_(name) {
-  const m = String(name).match(/^(\d+)月(\d+)年_米$/);
+  const m = String(name).match(/^US (\d{1,2})\/(\d{2})$/);
   return m ? { year: 2000 + parseInt(m[2], 10), month: parseInt(m[1], 10) } : null;
 }
 
@@ -124,11 +123,12 @@ function readUsStockBlocks_(sheet) {
   return blocks;
 }
 
-/** テンプレート_米。無ければ作る */
+/** TP US。無ければ TP JP のすぐ右に作る */
 function getUsTemplateSheet_(ss) {
   let sheet = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
   if (sheet) return sheet;
-  sheet = ss.insertSheet(US_TEMPLATE_SHEET_NAME);
+  const jpTemplate = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
+  sheet = ss.insertSheet(US_TEMPLATE_SHEET_NAME, jpTemplate ? jpTemplate.getIndex() : ss.getSheets().length);
   sheet.getRange(2, 1, 4, 2).setValues([['銘柄コード', ''], ['銘柄名', ''], ['', ''], ['日付', '曜日']]).setFontWeight('bold');
   sheet.getRange(1, 1).setValue('米国株(終値はドル、売買代金は百万ドル。行は米国の取引日)');
   sheet.setFrozenRows(5);
@@ -144,11 +144,11 @@ function getUsMonthSheet_(ss, year, month, create) {
   if (sheet || !create) return sheet;
   const template = getUsTemplateSheet_(ss);
   sheet = template.copyTo(ss).setName(name);
-  // 新しい月のシートは、日本株の月次シートのすぐ前(左)に置く
-  const jp = ss.getSheetByName(month + '月' + String(year).slice(-2) + '年');
+  // 同じ月の日本株のシート(JP)のすぐ右に置く。JP が無ければ TP US のすぐ右(新しい月ほど左)
+  const jp = ss.getSheetByName(jpMonthSheetName_(year, month)) || ss.getSheetByName(legacyJpMonthSheetName_(year, month));
   try {
     ss.setActiveSheet(sheet);
-    ss.moveActiveSheet(jp ? jp.getIndex() : ss.getSheets().length);
+    ss.moveActiveSheet((jp || template).getIndex() + 1);
   } catch (e) {} // 並べ替えられなくても、シートは使える
   const days = new Date(year, month, 0).getDate();
   const labels = [];
@@ -334,7 +334,7 @@ function addUsStockUI() {
   runLibFromMenu_(() => addUsStock(res.getResponseText()), '追加しました', '米国株の追加に失敗しました');
 }
 
-/** ティッカーを確かめて、テンプレート_米と米株の月次シートの全部に足し、今月(と前の月のシートがあればその月)の分を埋める */
+/** ティッカーを確かめて、TP US と米株の月次シートの全部に足し、今月(と前の月のシートがあればその月)の分を埋める */
 function addUsStock(ticker) {
   const code = usNormalizeTicker_(ticker);
   if (!/^[A-Z][A-Z0-9-]{0,9}$/.test(code)) throw new Error('ティッカーの形が正しくありません: ' + ticker);
@@ -368,7 +368,7 @@ function deleteUsStockUI() {
   const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
   const list = template ? readUsStockBlocks_(template).map(b => b.code + '(' + b.name + ')').join('、') : '';
   if (!list) { ui.alert('米国株はまだありません'); return; }
-  const res = ui.prompt('米国株を削除', '削除するティッカーを入力してください。テンプレート_米と、米株の月次シートの全部から列ごと消えます(元に戻せません)。\n今の銘柄: ' + list, ui.ButtonSet.OK_CANCEL);
+  const res = ui.prompt('米国株を削除', '削除するティッカーを入力してください。TP US と、米株の月次シートの全部から列ごと消えます(元に戻せません)。\n今の銘柄: ' + list, ui.ButtonSet.OK_CANCEL);
   if (res.getSelectedButton() !== ui.Button.OK) return;
   runLibFromMenu_(() => deleteUsStock(res.getResponseText()), '削除しました', '米国株の削除に失敗しました');
 }

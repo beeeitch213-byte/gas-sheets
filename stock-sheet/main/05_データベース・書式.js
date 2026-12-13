@@ -3,7 +3,7 @@ const BACKFILL_PROGRESS_KEY = 'DB_BACKFILL_DONE_CODES';
 
 function getOrCreateDatabaseSheet() {
   const ss = getMainSpreadsheet();
-  let dbSheet = ss.getSheetByName(DB_SHEET_NAME);
+  let dbSheet = getNamedSheet_(ss, DB_SHEET_NAME);
   if (!dbSheet) {
     dbSheet = ss.insertSheet(DB_SHEET_NAME);
     dbSheet.getRange(1, 1).setValue('日付');
@@ -223,8 +223,14 @@ function initializeDatabaseForAllStocks() {
 /**
  * DBの指定列を直接参照する終値スパークライン数式を組み立てる
  */
+/** 数式に書くデータベースシートの名前(名前を変える前なら前の名前) */
+function dbSheetNameForFormula_() {
+  const sheet = getNamedSheet_(getMainSpreadsheet(), DB_SHEET_NAME);
+  return sheet ? sheet.getName() : DB_SHEET_NAME;
+}
+
 function buildSparklineFormula(dbColLetter) {
-  const dbRef = "'" + DB_SHEET_NAME + "'";
+  const dbRef = "'" + dbSheetNameForFormula_() + "'";
   return '=SPARKLINE(FILTER(' + dbRef + '!$' + dbColLetter + '$2:$' + dbColLetter
     + ', ' + dbRef + '!$A$2:$A>=EDATE(TODAY(),-' + CHART_DISPLAY_MONTHS + ')), '
     + '{"charttype","line";"color","#4285f4";"empty","ignore"})';
@@ -235,7 +241,7 @@ function buildSparklineFormula(dbColLetter) {
  * SPARKLINE は点が2つ以上ないと #N/A になる(月の最初の営業日は1日分しかない)ので、数値が2つそろうまでは空欄にする。
  */
 function buildMarketValueSparklineFormula(dbColLetter, year, month) {
-  const dbRef = "'" + DB_SHEET_NAME + "'";
+  const dbRef = "'" + dbSheetNameForFormula_() + "'";
   const filter = 'FILTER(' + dbRef + '!$' + dbColLetter + '$2:$' + dbColLetter
     + ', ' + dbRef + '!$A$2:$A>=DATE(' + year + ',' + month + ',1), ' + dbRef + '!$A$2:$A<EDATE(DATE(' + year + ',' + month + ',1),1))';
   return '=LET(d, ' + filter + ', IF(IFERROR(COUNT(d), 0) < 2, "", '
@@ -307,7 +313,7 @@ function reapplySparklineFormulas(sheet) {
  */
 function reapplyAllSparklineFormulas() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const targets = ss.getSheets().filter(s => s.getName() === TEMPLATE_SHEET_NAME || parseYearMonthFromSheetName(s.getName()));
+  const targets = ss.getSheets().filter(s => isTemplateSheetName_(s.getName()) || parseYearMonthFromSheetName(s.getName()));
   const messages = targets.map(s => reapplySparklineFormulas(s));
   return messages.join('\n');
 }
@@ -343,7 +349,7 @@ function reapplyFormatFromTemplateToSheet(sheet, templateSheet) {
 }
 
 function reapplyAllFormatsFromTemplate() {
-  const ss = getMainSpreadsheet(), template = ss.getSheetByName(TEMPLATE_SHEET_NAME), currentSheet = getTargetSheet(new Date());
+  const ss = getMainSpreadsheet(), template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME), currentSheet = getTargetSheet(new Date());
   if (!template) return 'テンプレートシートが見つかりません';
   if (currentSheet) reapplyFormatFromTemplateToSheet(currentSheet, template);
   return 'テンプレートの基準行(6行目・39行目)の書式を、当月シートの市場ブロック・全銘柄に再適用しました';
