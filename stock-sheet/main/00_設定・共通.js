@@ -16,6 +16,7 @@
  *   10_決算情報        決算情報取得銘柄(決算評価のチャットの担当)
  *   11_過去シート連動  過去の月次シートを当月の銘柄・並び順に合わせる
  *   12_プログラム売買  プログラム売買・裁定取引(プログラムシート)
+ *   13_米国株          米国株の月次シート(「{月}月{年}年_米」)
  *   共通_祝日          祝日(休場日)の判定。損益管理と共通(リポジトリの common/祝日.js を自動デプロイがコピーする)
  *
  * 【セットアップ】
@@ -26,15 +27,89 @@
  *      updateShortSellForToday     毎日18時台(空売り集計PDF 17:30頃公表後)
  *      updateMarginData            毎日19時台(日次信用残。直近分のドライブ保存も行う)
  *      updateJpxStatsForLatestWeek 毎日16時台(投資部門別。前の週の分は毎週第4営業日15:30掲載。掲載済みの未取得週だけ取得し、それ以外の日は何もしない)
+ *      updateUsDailyClose          毎日7時台(米国株。米国の大引け(現地16:00=日本時間で冬6:00・夏5:00)のあと)
  *      updateProgramTrading        毎日17時台(プログラム売買・裁定取引。日ごとは毎営業日16時ごろ前々営業日分、週ごとは毎週第3営業日16時ごろ掲載。未取得の分だけ取得する)
  */
 
 // ==== 設定項目 ====
 const MAIN_SPREADSHEET_ID = '1WE6PgUNDmF-FkuidsgyRSaDKQXdkTngHZArOz1optZg'; // 通常は使わない(getMainSpreadsheetの予備)
 
-const TEMPLATE_SHEET_NAME = 'テンプレート';
+const TEMPLATE_SHEET_NAME = 'TP JP';
 
-const DB_SHEET_NAME = 'データベース';
+const DB_SHEET_NAME = 'DB';
+
+// 2026/12 にシートの名前を変えた(テンプレート → TP JP、データベース → DB、11月26年 → JP 11/26)。
+// 「データ修正 → シート名を新しい形式にする」を実行するまでは、前の名前のシートも探す
+const LEGACY_SHEET_NAMES_ = { 'TP JP': 'テンプレート', 'DB': 'データベース' };
+
+/** 名前でシートを探す(無ければ前の名前でも探す) */
+function getNamedSheet_(ss, name) {
+  return ss.getSheetByName(name) || (LEGACY_SHEET_NAMES_[name] ? ss.getSheetByName(LEGACY_SHEET_NAMES_[name]) : null);
+}
+
+function isTemplateSheetName_(name) {
+  return name === TEMPLATE_SHEET_NAME || name === LEGACY_SHEET_NAMES_[TEMPLATE_SHEET_NAME];
+}
+
+function isDbSheetName_(name) {
+  return name === DB_SHEET_NAME || name === LEGACY_SHEET_NAMES_[DB_SHEET_NAME];
+}
+
+/** 日本株の月次シートの名前(例: JP 12/26 = 2026年12月) */
+function jpMonthSheetName_(year, month) {
+  return 'JP ' + month + '/' + String(year).slice(-2);
+}
+
+/**
+ * シートの名前を新しい形式にして、並べ直す(1回だけ使う。何度実行しても同じ結果になる)。
+ *  名前: テンプレート → TP JP、データベース → DB、11月26年 → JP 11/26
+ *  並び: ほかのシート(売買状況・空売り集計・プログラムなど)→ DB → TP JP → TP US → 月次シート(新しい月ほど左、同じ月は JP・US の順)
+ * 数式・グラフの中のシート名は、シートの名前を変えると Google スプレッドシートが自動で直す。
+ */
+function renameSheetsToNewFormat() {
+  const ss = getMainSpreadsheet();
+  const state = readPastSyncState_();
+  if (state && state.running) throw new Error('過去のシートを当月に合わせる処理が動いているため、終わってからもう一度実行してください');
+  const renamed = [];
+  const rename = (sheet, name) => {
+    if (!sheet || sheet.getName() === name) return;
+    if (ss.getSheetByName(name)) throw new Error('「' + name + '」シートがもうあるため、「' + sheet.getName() + '」の名前を変えられません');
+    renamed.push(sheet.getName() + ' → ' + name);
+    sheet.setName(name);
+  };
+  rename(ss.getSheetByName(LEGACY_SHEET_NAMES_[TEMPLATE_SHEET_NAME]), TEMPLATE_SHEET_NAME);
+  rename(ss.getSheetByName(LEGACY_SHEET_NAMES_[DB_SHEET_NAME]), DB_SHEET_NAME);
+  ss.getSheets().forEach(sheet => {
+    const m = sheet.getName().match(/^(\d+)月(\d+)年$/);
+    if (m) rename(sheet, jpMonthSheetName_(2000 + parseInt(m[2], 10), parseInt(m[1], 10)));
+  });
+
+  // 並べ直す
+  const sheets = ss.getSheets();
+  const monthKey = s => {
+    const jp = parseYearMonthFromSheetName(s.getName()), us = parseUsMonthSheetName_(s.getName());
+    const ym = jp || us;
+    return ym ? { order: ym.year * 12 + ym.month, us: !!us } : null;
+  };
+  const special = [DB_SHEET_NAME, TEMPLATE_SHEET_NAME, US_TEMPLATE_SHEET_NAME];
+  const others = sheets.filter(s => special.indexOf(s.getName()) === -1 && !monthKey(s));
+  const months = sheets.filter(s => monthKey(s)).sort((a, b) => {
+    const ka = monthKey(a), kb = monthKey(b);
+    return kb.order - ka.order || (ka.us ? 1 : 0) - (kb.us ? 1 : 0);
+  });
+  const wanted = others.concat(special.map(n => ss.getSheetByName(n)).filter(s => s), months);
+  wanted.forEach((sheet, i) => {
+    if (sheet.getIndex() === i + 1) return;
+    ss.setActiveSheet(sheet);
+    ss.moveActiveSheet(i + 1);
+  });
+  return (renamed.length > 0 ? 'シートの名前を変えました: ' + renamed.join('、') : 'シートの名前はもう新しい形式でした') + '。並びも直しました';
+}
+
+/** 前の形式の日本株の月次シートの名前(例: 12月26年) */
+function legacyJpMonthSheetName_(year, month) {
+  return month + '月' + String(year).slice(-2) + '年';
+}
 
 const STOCK_COL_WIDTH = 3;
 
@@ -107,7 +182,8 @@ function columnToLetter(column) {
  * シート名(例: "9月26年")から年と月を抽出する
  */
 function parseYearMonthFromSheetName(sheetName) {
-  const match = sheetName.match(/^(\d+)月(\d+)年$/);
+  // 日本株の月次シート: JP 12/26(今の形式)か 12月26年(前の形式)。米国株(US 12/26)やほかのシートは null
+  const match = String(sheetName).match(/^JP (\d{1,2})\/(\d{2})$/) || String(sheetName).match(/^(\d+)月(\d+)年$/);
   if (match) {
     const m = parseInt(match[1], 10);
     const yStr = match[2];
@@ -119,10 +195,9 @@ function parseYearMonthFromSheetName(sheetName) {
 
 // ==== シート特定・日付ユーティリティ ====
 function getTargetSheet(today) {
-  const targetYearStr = String(today.getFullYear()).slice(-2);
-  const targetMonth = today.getMonth() + 1;
-  const targetName = targetMonth + '月' + targetYearStr + '年';
-  return getMainSpreadsheet().getSheetByName(targetName);
+  const year = today.getFullYear(), month = today.getMonth() + 1;
+  const ss = getMainSpreadsheet();
+  return ss.getSheetByName(jpMonthSheetName_(year, month)) || ss.getSheetByName(legacyJpMonthSheetName_(year, month));
 }
 
 function getDaysInMonth(year, month) {
