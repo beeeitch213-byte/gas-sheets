@@ -26,6 +26,7 @@ function onOpen() {
     .addItem('スマホ用の画像を作る', 'menuMakePhoneImage')
     .addSeparator()
     .addItem('会合・経済指標の日程を取り込む', 'menuUpdateMacroEvents')
+    .addItem('海外決算の出典を確かめる(調査用)', 'menuCheckOverseasSources')
     .addToUi();
 }
 
