@@ -5,6 +5,7 @@
 // - 予定時刻: SBI 証券の予定時刻(前年同期に決算短信が出た時刻)
 // - 祝日・休場日: 共通_祝日.js(内閣府の CSV。自動デプロイが common/祝日.js をコピーする)
 // - 指数イベント: このファイルの「指数イベント」シート(MSCI・日経225 の定期見直し)
+// - 海外決算: 米国の半導体株に効く海外企業の決算(TradingView。05_海外決算.js)
 // 時間主導トリガー(Apps Script エディタの「トリガー」から手動で追加する):
 // - createNextMonthKessanSchedule: 毎月28日 17〜18時(来月のシートを作る)
 
@@ -25,7 +26,6 @@ function onOpen() {
     .addItem('スマホ用の画像を作る', 'menuMakePhoneImage')
     .addSeparator()
     .addItem('会合・経済指標の日程を取り込む', 'menuUpdateMacroEvents')
-    .addItem('海外決算の出典を確かめる(調査用)', 'menuCheckEarningsSources')
     .addToUi();
 }
 

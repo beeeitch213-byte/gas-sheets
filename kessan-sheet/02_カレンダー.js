@@ -8,11 +8,11 @@ const CAL_WEEKEND_WIDTH = 44; // 土日の列の幅(px)。日付が入る最小�
 const CAL_MIN_ITEM_ROWS = 2; // 1週の中で、発表を並べる行の最小数
 
 // 米国時間に発表され、日本では翌日の朝に結果が分かるもの(「指数イベント」シートの発表日は米国の日付)
-const US_TIME_NEXT_DAY_EVENTS = ['MSCI', 'FOMC', 'NVIDIA決算'];
+const US_TIME_NEXT_DAY_EVENTS = ['MSCI', 'FOMC'];
 
 // 会合・経済指標の注意書きに添える、日本時間の目安
 const MACRO_EVENT_NOTES = {
-  'FOMC': '(日本時間の朝)', 'NVIDIA決算': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '米雇用統計': '(日本時間の夜)', 'ISM製造業': '(日本時間の深夜。計算した目安)',
+  'FOMC': '(日本時間の朝)', '米CPI': '(日本時間の夜)', '米雇用統計': '(日本時間の夜)', 'ISM製造業': '(日本時間の深夜。計算した目安)',
   '日CPI': '(8:30)', '日雇用統計': '(8:30)', '日銀会合': '(昼ごろ)', '日銀短観': '(8:50)'
 };
 
@@ -22,7 +22,8 @@ const CAL_COLORS = {
   sat: '#2f5d8a', sun: '#b03a3a', holiday: '#b03a3a',
   outside: '#f1f3f5', closed: '#f6f7f9', holidayBg: '#fbf0f0',
   event: '#fff4dc', eventTbd: '#eef1f4', tbdText: '#7b8794', code: '#6b7580',
-  sq: '#6b46c1', index: '#0f766e', macro: '#b45309', listHead: '#e8edf2'
+  sq: '#6b46c1', index: '#0f766e', macro: '#b45309', listHead: '#e8edf2',
+  overseas: '#1d4ed8', overseasBg: '#e8f0fe'
 };
 
 /** year 年 month 月のシートを作り直す。結果の要約を返す */
@@ -43,6 +44,14 @@ function buildKessanMonth_(year, month) {
     } catch (e) {
       warnings.push('SBI証券から予定時刻を取れませんでした(' + e.message + ')。時刻はすべて未定にしています');
     }
+    let overseas = [];
+    try {
+      const r = fetchOverseasEarnings_();
+      overseas = r.releases;
+      warnings.push.apply(warnings, r.warnings);
+    } catch (e) {
+      warnings.push('海外決算の日程を取れませんでした(' + e.message + ')');
+    }
     let jpx = {};
     try {
       jpx = fetchJpxSchedules_().byCode;
@@ -60,7 +69,7 @@ function buildKessanMonth_(year, month) {
     const schedule = mergeKessanSchedules_(year, month, targets, sbi, jpx);
     const model = buildMonthModel_({
       year: year, month: month, targets: targets, schedule: schedule,
-      indexEvents: readIndexEvents_(ss), warnings: warnings,
+      indexEvents: readIndexEvents_(ss), overseas: overseas, warnings: warnings,
       isClosed: isJpMarketHoliday_,
       holidayName: d => getJpHolidaysForYear_(d.getFullYear())[kessanDateKey_(d)] || '',
       csvFailed: typeof jpHolidayCsvCache_ !== 'undefined' && !!(jpHolidayCsvCache_ && jpHolidayCsvCache_.failed),
@@ -178,7 +187,7 @@ function prevOpenDay_(date, isClosed) {
 
 /**
  * 月のシートのモデルを作る。
- * p: {year, month, targets, schedule, indexEvents, warnings, isClosed(Date), holidayName(Date), csvFailed, now}
+ * p: {year, month, targets, schedule, indexEvents, overseas(05_海外決算.js の releases), warnings, isClosed(Date), holidayName(Date), csvFailed, now}
  * 戻り値: { cells: {'行,列': {runs:[{t, color, bold, size}], bg, align}}, rows, cols, merges, boxes, rowHeights, colWidths }
  */
 function buildMonthModel_(p) {
@@ -199,6 +208,7 @@ function buildMonthModel_(p) {
   // スマホ用の画像で印に添える時刻の目安(「(日本時間の朝)」→「朝」)
   const macroTimeOf = index => (MACRO_EVENT_NOTES[index] || '').replace(/^\(|\)$/g, '').replace(/^日本時間の/, '').replace(/。.*$/, '');
   p.indexEvents.forEach(e => {
+    if (e.index === 'NVIDIA決算') return; // 海外決算(05_海外決算.js)に移した。シートに残っている行は使わない
     // 遠い先の回は見ない(休場日の判定で、祝日がまだ出ていない年を調べに行かないため)
     if (Math.abs(parseDateKey_(e.effective || e.announce) - monthStart) > 75 * 86400000) return;
     let announceDay = e.announce ? parseDateKey_(e.announce) : null;
@@ -260,6 +270,15 @@ function buildMonthModel_(p) {
   // カレンダー(月曜始まり。1週 = 日付の行 + 発表の行)
   const byDate = {};
   p.schedule.events.forEach(e => { (byDate[e.date] = byDate[e.date] || []).push(e); });
+  // 海外決算(日本時間)は、日本株の発表と同じ行に時刻順で並べる(青)。スマホ用の画像では印にする
+  const overseas = (p.overseas || []).filter(o => o.date.indexOf(ym) === 0)
+    .sort((a, b) => a.date !== b.date ? (a.date < b.date ? -1 : 1) : timeOrder_(a.time) - timeOrder_(b.time));
+  const overseasByDate = {};
+  overseas.forEach(o => { (overseasByDate[o.date] = overseasByDate[o.date] || []).push(o); });
+  const overseasTime = o => o.time === '未定' ? '未定' : o.time + (o.approx ? '頃' : '');
+  const overseasName = o => o.name + (o.estimated ? '(予定)' : '');
+  const itemsOf = key => (overseasByDate[key] || []).concat(byDate[key] || [])
+    .sort((a, b) => timeOrder_(a.time) - timeOrder_(b.time));
   const sq = kessanDateKey_(sqDateOf_(p.year, p.month, p.isClosed));
   const sqLabel = [3, 6, 9, 12].indexOf(p.month) !== -1 ? 'MSQ' : 'SQ'; // 3・6・9・12月はメジャーSQ
   const first = new Date(p.year, p.month - 1, 1);
@@ -268,7 +287,7 @@ function buildMonthModel_(p) {
   for (let w = new Date(start.getTime()); w.getMonth() === p.month - 1 || w < first; w.setDate(w.getDate() + 7)) {
     const days = [];
     for (let i = 0; i < 7; i++) days.push(new Date(w.getFullYear(), w.getMonth(), w.getDate() + i));
-    const itemRows = Math.max(CAL_MIN_ITEM_ROWS, ...days.map(d => (byDate[kessanDateKey_(d)] || []).length));
+    const itemRows = Math.max(CAL_MIN_ITEM_ROWS, ...days.map(d => itemsOf(kessanDateKey_(d)).length));
     days.forEach((d, i) => {
       const col = i + 1;
       const key = kessanDateKey_(d);
@@ -285,10 +304,17 @@ function buildMonthModel_(p) {
         (marks[key] || []).forEach(m => runs.push({ t: ' ' + m.label, bold: true, color: m.color, size: 8 }));
       }
       set(row, col, { runs: runs, bg: bg, align: i >= 5 ? 'center' : null });
-      const items = inMonth ? (byDate[key] || []) : [];
+      const items = inMonth ? itemsOf(key) : [];
       for (let k = 0; k < itemRows; k++) {
         const e = items[k];
         const tbd = e && e.time === '未定';
+        if (e && e.symbol) {
+          set(row + 1 + k, col, {
+            runs: [{ t: overseasTime(e) + ' ', bold: true, color: C.overseas }, { t: overseasName(e), color: C.overseas }, { t: ' ' + e.symbol, color: C.code, size: 8 }],
+            bg: C.overseasBg
+          });
+          continue;
+        }
         set(row + 1 + k, col, e ? {
           runs: [{ t: e.time + ' ', bold: true, color: tbd ? C.tbdText : C.text },
             { t: e.name, color: tbd ? C.tbdText : C.text }, { t: ' ' + e.code, color: C.code, size: 8 }],
@@ -303,6 +329,10 @@ function buildMonthModel_(p) {
 
   // 注意書き(その月に関係するものだけ)
   const notes = indexNotes.slice();
+  if (overseas.length > 0) {
+    notes.push([{ t: '海外決算(青): ', bold: true, color: C.overseas },
+      { t: '時刻は日本時間。「(予定)」は会社がまだ日付を出していない TradingView の予想、「頃」は前回の発表時刻からの目安' }]);
+  }
   if (p.schedule.mismatches.length > 0) notes.push([{ t: 'JPX と SBI で日付が違う: ', bold: true }, { t: p.schedule.mismatches.join(' / ') }]);
   const vague = p.schedule.unknown.filter(u => /日付は未確定/.test(u.info)).map(u => u.name + '(' + u.info.replace(/^SBI: |\(日付は未確定\)$/g, '') + ')');
   if (vague.length > 0) notes.push([{ t: '日付が未確定: ', bold: true }, { t: vague.join('・') }]);
@@ -319,7 +349,8 @@ function buildMonthModel_(p) {
   };
   for (let d = new Date(first.getTime()); d.getMonth() === p.month - 1; d.setDate(d.getDate() + 1)) {
     const key = kessanDateKey_(d);
-    const dayMarks = (key === sq ? [{ label: sqLabel, color: C.sq }] : []).concat(marks[key] || []);
+    const dayMarks = (key === sq ? [{ label: sqLabel, color: C.sq }] : []).concat(marks[key] || [])
+      .concat((overseasByDate[key] || []).map(o => ({ label: overseasName(o), color: C.overseas, time: overseasTime(o) })));
     model.phone.days.push({
       day: d.getDate(), dow: (d.getDay() + 6) % 7, closed: p.isClosed(d), holiday: p.holidayName(d),
       marks: dayMarks, events: (byDate[key] || []).map(e => ({ time: e.time, name: e.name, code: e.code }))
