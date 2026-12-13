@@ -14,12 +14,10 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: #f4f6f8; font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', sans-serif; color: var(--ink); }
-  #status { padding: 10px 14px; font-size: 13px; color: var(--sub); }
-  #result { padding: 0 14px 14px; font-size: 13px; }
-  #result .thumbs { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
-  #result img { width: 120px; border: 1px solid var(--line); border-radius: 6px; }
-  #result a { color: #1a5fb4; }
-  #pages { padding: 0 0 14px 14px; }
+  /* ダイアログは小さく、進み具合だけを見せる。画像にするページはその下に描く(画面には見えない) */
+  body { overflow: hidden; }
+  #status { position: fixed; inset: 0; z-index: 10; background: #fff; padding: 12px 14px; font-size: 13px; color: var(--sub); }
+  #pages { position: absolute; left: 0; top: 0; }
 
   .page { width: 390px; height: 844px; background: #fff; display: flex; flex-direction: column; margin-bottom: 14px; overflow: hidden; }
   /* 上の帯は横に3つに分け、真ん中はあける(iPhone のカメラの位置で、画面が無い) */
@@ -72,8 +70,7 @@
 </style>
 </head>
 <body>
-<div id="status">カレンダーを描いています…</div>
-<div id="result"></div>
+<div id="status">スマホ用の画像を作っています…</div>
 <div id="pages"></div>
 <script>
   const INPUT = <?!= dataJson ?>;
@@ -214,28 +211,15 @@
     try {
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
       const pages = buildPages();
-      status.textContent = '画像にしています…(' + pages.length + '枚)';
+      status.textContent = 'スマホ用の画像を作っています…';
       const pngs = [];
       for (const p of pages) {
         const canvas = await html2canvas(p, { scale: 3, backgroundColor: '#ffffff', width: 390, height: 844, scrollX: 0, scrollY: -window.scrollY });
         pngs.push(canvas.toDataURL('image/png').split(',')[1]);
       }
-      status.textContent = 'ドライブに保存しています…';
+      status.textContent = '保存しています…';
       google.script.run
-        .withSuccessHandler(r => {
-          status.textContent = '保存しました(フォルダ「決算予定_スマホ」)';
-          const res = document.getElementById('result');
-          const thumbs = el('div', 'thumbs');
-          pngs.forEach(b64 => { const img = el('img'); img.src = 'data:image/png;base64,' + b64; thumbs.appendChild(img); });
-          res.appendChild(thumbs);
-          r.files.forEach(f => {
-            const a = el('a', null, f.name); a.href = f.url; a.target = '_blank';
-            const line = el('div'); line.appendChild(a); res.appendChild(line);
-          });
-          const fa = el('a', null, 'フォルダを開く'); fa.href = r.folderUrl; fa.target = '_blank';
-          const line = el('div'); line.style.marginTop = '6px'; line.appendChild(fa); res.appendChild(line);
-          document.getElementById('pages').style.display = 'none';
-        })
+        .withSuccessHandler(() => google.script.host.close())
         .withFailureHandler(e => { status.textContent = '保存に失敗しました: ' + (e && e.message || e); })
         .savePhoneImages(INPUT.sheetName, pngs);
     } catch (e) {

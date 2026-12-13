@@ -48,12 +48,13 @@ function menuMakePhoneImage() {
   }
   const t = HtmlService.createTemplateFromFile('スマホ画像Dialog');
   t.dataJson = JSON.stringify({ sheetName: sheetName, data: data }).replace(/</g, '\\u003c');
-  ui.showModalDialog(t.evaluate().setWidth(460).setHeight(720), sheetName + 'のスマホ用の画像');
+  // 画像はブラウザの中でしか描けないので、小さなダイアログを出して描き、保存したら自動で閉じる(結果は右下の通知)
+  ui.showModalDialog(t.evaluate().setWidth(280).setHeight(70), 'スマホ用の画像');
 }
 
 /**
  * ダイアログから呼ぶ: PNG(base64)をドライブのフォルダに保存する。
- * 同じ名前の古い画像はゴミ箱に移す。戻り値: { folderUrl, files: [{ name, url }] }
+ * 同じ名前の古い画像はゴミ箱に移し、右下に「保存しました」と出す。戻り値: { folderUrl, files: [{ name, url }] }
  */
 function savePhoneImages(sheetName, pngBase64List) {
   if (!/^\d{4}年\d{1,2}月$/.test(sheetName) || !Array.isArray(pngBase64List) || pngBase64List.length === 0 || pngBase64List.length > 10) {
@@ -80,5 +81,6 @@ function savePhoneImages(sheetName, pngBase64List) {
     const one = folder.getFilesByName('決算予定_' + sheetName + '_1.png');
     while (one.hasNext()) one.next().setTrashed(true);
   }
+  SpreadsheetApp.getActiveSpreadsheet().toast('保存しました', '決算予定', 5);
   return { folderUrl: folder.getUrl(), files: files };
 }
