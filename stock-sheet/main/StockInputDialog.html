@@ -75,6 +75,40 @@
       @keyframes spin {
         to { transform: rotate(360deg); }
       }
+      .tabs {
+        display: flex;
+        border-bottom: 1px solid #ddd;
+        margin-bottom: 4px;
+      }
+      .tab {
+        flex: 1;
+        margin: 0;
+        padding: 7px 0;
+        border: none;
+        border-bottom: 3px solid transparent;
+        background: none;
+        font-size: 13px;
+        color: #666;
+        cursor: pointer;
+      }
+      .tab.active {
+        color: #1a73e8;
+        border-bottom-color: #1a73e8;
+        font-weight: bold;
+      }
+      .note {
+        font-size: 11px;
+        color: #888;
+        margin-top: 4px;
+      }
+      .market-tag {
+        font-size: 10px;
+        color: #fff;
+        background: #1a73e8;
+        border-radius: 3px;
+        padding: 0 4px;
+        margin-right: 4px;
+      }
       .queue-error-msg {
         font-size: 11px;
         color: #d32f2f;
@@ -85,12 +119,19 @@
     </style>
   </head>
   <body>
+    <div class="tabs">
+      <button type="button" class="tab active" id="tabJp" onclick="setMarket('jp')">日本株</button>
+      <button type="button" class="tab" id="tabUs" onclick="setMarket('us')">米国株</button>
+    </div>
     <div id="formArea">
-      <label for="code">銘柄コード</label>
+      <label for="code" id="codeLabel">銘柄コード</label>
       <input type="text" id="code" placeholder="例: 7203">
       <div id="dupMsg" style="color:#d32f2f; font-size:12px; margin-top:4px; display:none;"></div>
-      <label for="name">銘柄名</label>
-      <input type="text" id="name" placeholder="例: トヨタ自動車">
+      <div id="nameArea">
+        <label for="name">銘柄名</label>
+        <input type="text" id="name" placeholder="例: トヨタ自動車">
+      </div>
+      <div class="note" id="usNote" style="display:none;">銘柄名は Yahoo から自動で入ります。米国株は「US 月/年」のシートに入ります(信用残はありません)</div>
 
       <div id="errorMsg"></div>
 
@@ -106,9 +147,43 @@
     </div>
 
     <script>
-      // キュー本体。各要素: { code, name, status: 'pending'|'processing'|'done'|'error', message }
+      // キュー本体。各要素: { market: 'jp'|'us', code, name, status: 'pending'|'processing'|'done'|'error', message }
       const queue = [];
       let isProcessing = false;
+
+      // 日本株・米国株の切り替え(米国株はティッカーだけを入れる。銘柄名はサーバーが Yahoo から取る)
+      let market = 'jp';
+      let usStocks = null; // 登録済みの米国株 {ティッカー: 名前}
+
+      function setMarket(m) {
+        market = m;
+        document.getElementById('tabJp').classList.toggle('active', m === 'jp');
+        document.getElementById('tabUs').classList.toggle('active', m === 'us');
+        document.getElementById('codeLabel').textContent = m === 'us' ? 'ティッカー' : '銘柄コード';
+        document.getElementById('code').placeholder = m === 'us' ? '例: NVDA、AAPL、BRK.B' : '例: 7203';
+        document.getElementById('nameArea').style.display = m === 'us' ? 'none' : 'block';
+        document.getElementById('usNote').style.display = m === 'us' ? 'block' : 'none';
+        document.getElementById('errorMsg').style.display = 'none';
+        document.getElementById('code').value = '';
+        document.getElementById('name').value = '';
+        showDupMsg('');
+        document.getElementById('code').focus();
+        if (m === 'us' && usStocks === null) {
+          google.script.run
+            .withSuccessHandler(function(items) {
+              usStocks = {};
+              items.forEach(function(item) { usStocks[String(item.code).toUpperCase()] = item.name; });
+              checkDuplicate();
+            })
+            .withFailureHandler(function() { usStocks = {}; })
+            .getUsStockList();
+        }
+      }
+
+      /** 米国株のティッカーを、サーバーと同じ形にそろえる(大文字、BRK.B → BRK-B) */
+      function normalizeTicker(text) {
+        return String(text).trim().toUpperCase().replace(/\./g, '-');
+      }
 
       // 登録済みの銘柄 {銘柄コード(大文字): 銘柄名}。ダイアログを開いたときに当月シートから一度だけ読み込み、
       // 銘柄コードを4桁入力した瞬間に、サーバーに問い合わせずに重複を判定する。
@@ -117,6 +192,7 @@
       const CODE_LENGTH = 4; // 銘柄コードの桁数(例: 7203、285A)
 
       window.addEventListener('load', function() {
+        if (window.INITIAL_MARKET === 'us') setMarket('us');
         document.getElementById('code').focus();
         google.script.run
           .withSuccessHandler(function(items) {
@@ -134,12 +210,20 @@
         dupMsg.style.display = text ? 'block' : 'none';
       }
 
-      /** 銘柄コード欄の内容が4桁なら、登録済み・追加キューにあるかを判定して表示する */
+      /** 銘柄コード欄の内容が4桁なら(米国株はティッカーを入れるたび)、登録済み・追加キューにあるかを判定して表示する */
       function checkDuplicate() {
+        if (market === 'us') {
+          const ticker = normalizeTicker(document.getElementById('code').value);
+          if (!ticker) { showDupMsg(''); return; }
+          const queued = queue.find(function(item) { return item.market === 'us' && item.code === ticker && item.status !== 'error'; });
+          if (queued) { showDupMsg(queued.status === 'done' ? 'このダイアログで追加済みです(' + queued.name + ')' : '追加キューに入っています'); return; }
+          showDupMsg(usStocks && usStocks[ticker] !== undefined ? 'すでに登録されています(' + usStocks[ticker] + ')' : '');
+          return;
+        }
         const code = document.getElementById('code').value.trim().toUpperCase();
         if (code.length !== CODE_LENGTH) { showDupMsg(''); return; }
 
-        const inQueue = queue.find(function(item) { return item.code.toUpperCase() === code && item.status !== 'error'; });
+        const inQueue = queue.find(function(item) { return item.market === 'jp' && item.code.toUpperCase() === code && item.status !== 'error'; });
         if (inQueue) {
           showDupMsg(inQueue.status === 'done' ? 'このダイアログで追加済みです(' + inQueue.name + ')' : '追加キューに入っています(' + inQueue.name + ')');
           return;
@@ -164,11 +248,16 @@
       function submitForm() {
         const codeInput = document.getElementById('code');
         const nameInput = document.getElementById('name');
-        const code = codeInput.value.trim();
-        const name = nameInput.value.trim();
+        const code = market === 'us' ? normalizeTicker(codeInput.value) : codeInput.value.trim();
+        const name = market === 'us' ? '' : nameInput.value.trim();
         const errorMsg = document.getElementById('errorMsg');
 
-        if (!code || !name) {
+        if (market === 'us' && !code) {
+          errorMsg.textContent = 'ティッカーを入力してください';
+          errorMsg.style.display = 'block';
+          return;
+        }
+        if (market === 'jp' && (!code || !name)) {
           errorMsg.textContent = '銘柄コードと銘柄名の両方を入力してください';
           errorMsg.style.display = 'block';
           return;
@@ -177,7 +266,7 @@
         errorMsg.style.display = 'none';
 
         // キューに追加
-        queue.push({ code: code, name: name, status: 'pending', message: '' });
+        queue.push({ market: market, code: code, name: name, status: 'pending', message: '' });
         renderQueue();
 
         // 入力欄をクリアして、すぐ次の入力ができるようにする
@@ -211,6 +300,28 @@
         next.status = 'processing';
         renderQueue();
 
+        const onFailure = function(error) {
+          next.status = 'error';
+          next.message = error.message;
+          isProcessing = false;
+          renderQueue();
+          processQueue(); // エラーでも次に進む
+        };
+        if (next.market === 'us') {
+          google.script.run
+            .withSuccessHandler(function(result) {
+              next.status = 'done';
+              next.name = result.name;
+              next.message = result.message;
+              if (usStocks) usStocks[result.code] = result.name;
+              isProcessing = false;
+              renderQueue();
+              processQueue();
+            })
+            .withFailureHandler(onFailure)
+            .addUsStockFromDialog(next.code);
+          return;
+        }
         google.script.run
           .withSuccessHandler(function(message) {
             next.status = 'done';
@@ -220,13 +331,7 @@
             renderQueue();
             processQueue(); // 次の待機中の銘柄を処理
           })
-          .withFailureHandler(function(error) {
-            next.status = 'error';
-            next.message = error.message;
-            isProcessing = false;
-            renderQueue();
-            processQueue(); // エラーでも次に進む
-          })
+          .withFailureHandler(onFailure)
           .addNewStockFromDialog(next.code, next.name);
       }
 
@@ -263,7 +368,13 @@
 
           const label = document.createElement('span');
           label.className = 'queue-label';
-          label.textContent = item.code + '(' + item.name + ')';
+          if (item.market === 'us') {
+            const tag = document.createElement('span');
+            tag.className = 'market-tag';
+            tag.textContent = 'US';
+            label.appendChild(tag);
+          }
+          label.appendChild(document.createTextNode(item.code + (item.name ? '(' + item.name + ')' : '')));
 
           row.appendChild(icon);
           row.appendChild(label);
