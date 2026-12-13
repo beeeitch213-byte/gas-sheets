@@ -18,30 +18,32 @@ function checkEarningsSources_() {
   const sheet = ss.getSheetByName('_出典確認') || ss.insertSheet('_出典確認');
   sheet.clear();
   sheet.appendRow(['出典', '結果', '秒', 'URL']);
-  // Nasdaq の決算カレンダー API は Google のサーバーからだとタイムアウトしたので外した(2026/12/13)。
-  // 1回目で読めた Samsung・Intel・KLA・Microsoft と、読めなかった TSMC・ASML・SK hynix は外し、残りの会社の IR ページを確かめる
+  // 1・2回目(2026/12/13): Nasdaq の API はタイムアウト。IR ページは Samsung・Intel・KLA・AMD・Microsoft だけ読めて、ほかは 403。
+  // 3回目: TradingView のスクリーナー(各社の次の決算日・時刻、前回の発表時刻をまとめて返す)を確かめる
+  const tv = (market, tickers) => ({
+    method: 'post', contentType: 'application/json',
+    payload: JSON.stringify({ symbols: { tickers: tickers }, columns: ['name', 'earnings_release_next_date', 'earnings_release_next_time', 'earnings_release_date', 'earnings_release_time'] })
+  });
   const sources = [
-    { name: 'Micron', url: 'https://investors.micron.com/events-and-presentations', keyword: 'Earnings' },
-    { name: 'Broadcom', url: 'https://investors.broadcom.com/news-events/events', keyword: 'Earnings' },
-    { name: 'Alphabet', url: 'https://abc.xyz/investor/', keyword: 'Earnings' },
-    { name: 'Meta', url: 'https://investor.atmeta.com/investor-events/', keyword: 'Earnings' },
-    { name: 'Amazon', url: 'https://ir.aboutamazon.com/events/default.aspx', keyword: 'Earnings' },
-    { name: 'Applied Materials', url: 'https://ir.appliedmaterials.com/events-and-presentations', keyword: 'Earnings' },
-    { name: 'Lam Research', url: 'https://investor.lamresearch.com/events-and-presentations', keyword: 'Earnings' },
-    { name: 'Texas Instruments', url: 'https://investor.ti.com/events-and-presentations', keyword: 'Earnings' },
-    { name: 'Qualcomm', url: 'https://investor.qualcomm.com/news-events/events', keyword: 'Earnings' },
-    { name: 'Arm', url: 'https://investors.arm.com/news-events/events', keyword: 'Earnings' },
-    { name: 'AMD(IR カレンダー、2回目)', url: 'https://ir.amd.com/news-events/ir-calendar', keyword: 'Financial Results' }
+    { name: 'TradingView(米国 18社)', url: 'https://scanner.tradingview.com/america/scan', keyword: '"totalCount"',
+      options: tv('america', ['NASDAQ:NVDA', 'NYSE:TSM', 'NASDAQ:ASML', 'NASDAQ:MU', 'NASDAQ:AVGO', 'NASDAQ:MSFT', 'NASDAQ:GOOGL', 'NASDAQ:META', 'NASDAQ:AMZN',
+        'NASDAQ:AMD', 'NASDAQ:INTC', 'NASDAQ:AMAT', 'NASDAQ:LRCX', 'NASDAQ:KLAC', 'NASDAQ:TXN', 'NASDAQ:ARM', 'NASDAQ:QCOM', 'NASDAQ:ANT']) },
+    { name: 'TradingView(韓国 2社)', url: 'https://scanner.tradingview.com/korea/scan', keyword: '"totalCount"', options: tv('korea', ['KRX:005930', 'KRX:000660']) }
   ];
   const lines = sources.map(s => {
     const start = Date.now();
     let line;
     try {
-      const res = UrlFetchApp.fetch(s.url, { muteHttpExceptions: true, followRedirects: true });
+      const res = UrlFetchApp.fetch(s.url, Object.assign({ muteHttpExceptions: true, followRedirects: true }, s.options || {}));
       const code = res.getResponseCode();
       const text = res.getContentText();
       const found = text.indexOf(s.keyword) !== -1;
       line = (code === 200 && found ? '○ ' : '× ') + code + '、' + text.length + '文字' + (code === 200 && !found ? '(「' + s.keyword + '」が見つからない)' : '');
+      if (code === 200 && found) {
+        // 何社分の次の決算日が入っていたか(例: NVDA 2027-02-24)
+        const rows = JSON.parse(text).data || [];
+        line += '(' + rows.length + '社: ' + rows.slice(0, 3).map(r => r.d[0] + ' ' + (r.d[1] ? Utilities.formatDate(new Date(r.d[1] * 1000), 'Asia/Tokyo', 'yyyy-MM-dd') : '-')).join('、') + ' …)';
+      }
     } catch (e) {
       line = '× ' + e.message;
     }
