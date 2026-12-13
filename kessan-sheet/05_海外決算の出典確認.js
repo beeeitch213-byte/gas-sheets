@@ -22,19 +22,23 @@ function menuCheckEarningsSources() {
 function checkEarningsSources_() {
   const browser = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36', 'Accept': 'application/json, text/plain, */*' };
   const day = earningsCheckDate_(45); // 1〜2か月先の予定が載っているかを見る
+  // Nasdaq は Google のサーバーからだと応答が返らない(タイムアウト)ことがあるので、1つずつ取り、最後に回す
   const sources = [
-    { name: 'Nasdaq 決算カレンダー(' + day + ')', url: 'https://api.nasdaq.com/api/calendar/earnings?date=' + day, keyword: '"rows"' },
-    { name: 'Nasdaq 決算カレンダー(ブラウザのふり)', url: 'https://api.nasdaq.com/api/calendar/earnings?date=' + day, keyword: '"rows"', headers: browser },
-    { name: 'Nasdaq 銘柄ごとの決算日(TSM)', url: 'https://api.nasdaq.com/api/analyst/TSM/earnings-date', keyword: 'reportText', headers: browser },
     { name: 'Samsung IR(決算の予定)', url: 'https://www.samsung.com/global/ir/ir-events-presentations/events/', keyword: 'Earnings Conference Call' },
     { name: 'TSMC IR(四半期決算)', url: 'https://investor.tsmc.com/english/quarterly-results', keyword: 'Conference' },
     { name: 'ASML IR(決算の予定)', url: 'https://www.asml.com/en/investors/financial-calendar', keyword: 'results' },
-    { name: 'SK hynix IR', url: 'https://www.skhynix.com/ir/UI-FR-IR07/', keyword: 'Earnings' }
+    { name: 'SK hynix IR', url: 'https://www.skhynix.com/ir/UI-FR-IR07/', keyword: 'Earnings' },
+    { name: 'Nasdaq 決算カレンダー(' + day + ')', url: 'https://api.nasdaq.com/api/calendar/earnings?date=' + day, keyword: '"rows"', headers: browser }
   ];
-  const res = UrlFetchApp.fetchAll(sources.map(s => ({ url: s.url, muteHttpExceptions: true, followRedirects: true, headers: s.headers || {} })));
-  const lines = sources.map((s, i) => {
-    const code = res[i].getResponseCode();
-    const text = res[i].getContentText();
+  const lines = sources.map(s => {
+    let res;
+    try {
+      res = UrlFetchApp.fetch(s.url, { muteHttpExceptions: true, followRedirects: true, headers: s.headers || {} });
+    } catch (e) {
+      return '× ' + s.name + ': ' + e.message;
+    }
+    const code = res.getResponseCode();
+    const text = res.getContentText();
     const found = text.indexOf(s.keyword) !== -1;
     let extra = '';
     if (code === 200 && s.keyword === '"rows"') {
