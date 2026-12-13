@@ -26,12 +26,17 @@ function addStockMenu() {
       .addItem('信用残・信用倍率を更新(日付入力)', 'updateMarginByDateUI')
       .addItem('投資部門別売買状況更新(日付入力)', 'updateJpxStatsByDateUI')
       .addItem('プログラム売買・裁定取引を更新(過去分も)', 'runUpdateProgramTradingFromMenu'))
+    .addSubMenu(ui.createMenu('米国株')
+      .addItem('米国株を追加', 'addUsStockUI')
+      .addItem('米国株を削除', 'deleteUsStockUI')
+      .addItem('米国株の終値を今すぐ更新', 'runUpdateUsDailyCloseFromMenu'))
     .addSubMenu(ui.createMenu('データ修正')
       .addItem('データベースを全銘柄分初期構築', 'runInitializeDatabaseFromMenu')
       .addItem('基準セルの書式を全銘柄に再適用', 'runReapplyFormatsFromMenu')
       .addItem('条件付き書式を整理(前日比・信用倍率)', 'runTidyConditionalFormatsFromMenu')
       .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
       .addItem('昔のレイアウトのシートを修理(2026/9以前)', 'runRepairOldLayoutSheetsFromMenu')
+      .addItem('シート名を新しい形式にする(DB・TP JP・JP 12/26)', 'runRenameSheetsToNewFormatFromMenu')
       .addItem('スパークラインを全シートで再設定(#REF!復旧用)', 'runReapplyAllSparklineFormulasFromMenu')
       .addSeparator()
       .addItem('市場別売買代金レイアウトを設定', 'runSetupMarketValueLayoutFromMenu')
@@ -158,4 +163,9 @@ function runReapplyAllSparklineFormulasFromMenu() {
   } catch (e) {
     ui.alert('スパークライン再設定でエラーが発生しました: ' + e.message);
   }
+}
+
+/** 「データ修正 → シート名を新しい形式にする」 */
+function runRenameSheetsToNewFormatFromMenu() {
+  runLibFromMenu_(renameSheetsToNewFormat, 'シートの名前を新しい形式にしました', 'シートの名前を変えられませんでした');
 }

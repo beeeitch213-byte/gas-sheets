@@ -221,7 +221,7 @@ function fillMissingMarginForCode(code, knownCol, targetSheet, startMs) {
  */
 function setupMarketValueLayout() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
+  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
   const currentSheet = getTargetSheet(new Date());
   const dbSheet = getOrCreateDatabaseSheet();
   const currentParsedMonth = currentSheet ? parseYearMonthFromSheetName(currentSheet.getName()) : null;
@@ -332,7 +332,7 @@ function prefetchNewStockData_(code) {
 
 function addNewStock(code, name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
+  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
   const currentSheet = getTargetSheet(new Date());
   const templateIsActive = template && ss.getActiveSheet().getName() === template.getName();
   // 業種と3年分の日次終値は最初に1回だけ(同時に)取得し、テンプレート・当月シート・データベースで使い回す
@@ -383,7 +383,7 @@ function addStockColumnToSheet(sheet, code, name, industry, options) {
   }
   sheet.insertColumnsBefore(newCol, STOCK_COL_WIDTH);
 
-  const templateSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TEMPLATE_SHEET_NAME);
+  const templateSheet = getNamedSheet_(SpreadsheetApp.getActiveSpreadsheet(), TEMPLATE_SHEET_NAME);
   if (templateSheet) {
     // 書式コピー元: テンプレートの実際の銘柄列(STOCK_START_COLの1銘柄分)をそのまま使う
     //   2〜5行目(コード/業種/銘柄名/スパークライン/見出し)の4行 ← 値・結合は直後に明示的に再設定するが、
@@ -441,7 +441,7 @@ function deleteStockColumnFromSheet(sheet, code) {
 }
 
 function deleteStockColumnFromDatabase(code) {
-  const dbSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DB_SHEET_NAME);
+  const dbSheet = getNamedSheet_(SpreadsheetApp.getActiveSpreadsheet(), DB_SHEET_NAME);
   if (!dbSheet) return false;
   const lastCol = dbSheet.getLastColumn();
   if (lastCol < 2) return false;
@@ -458,12 +458,12 @@ function deleteStockColumnFromDatabase(code) {
 
 function deleteStock(code) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
+  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
   const currentSheet = getTargetSheet(new Date());
 
   const results = [];
   if (currentSheet) results.push('当月シート: ' + (deleteStockColumnFromSheet(currentSheet, code) ? '削除済み' : '見つかりません'));
-  if (template) results.push('テンプレート: ' + (deleteStockColumnFromSheet(template, code) ? '削除済み' : '見つかりません'));
+  if (template) results.push('TP JP: ' + (deleteStockColumnFromSheet(template, code) ? '削除済み' : '見つかりません'));
   results.push('データベース: ' + (deleteStockColumnFromDatabase(code) ? '削除済み' : '見つかりません'));
 
   return '銘柄コード ' + code + ' の削除結果 → ' + results.join(' / ');
@@ -642,8 +642,8 @@ function reorderBothSheets(orderedCodes) {
 function reorderBothSheetsUnlocked_(orderedCodes) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const currentSheet = getTargetSheet(new Date());
-  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
-  const dbSheet = ss.getSheetByName(DB_SHEET_NAME);
+  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
+  const dbSheet = getNamedSheet_(ss, DB_SHEET_NAME);
 
   const messages = [];
   const allPayloads = [];
@@ -697,7 +697,7 @@ function getCurrentStockOrder() {
 /** 「色の設定」の保存・「条件付き書式を整理」: テンプレートと当月シートの前日比・信用倍率のルールを、まとめた形に作り直す */
 function reapplyColorSettingsToAllSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheets = [ss.getSheetByName(TEMPLATE_SHEET_NAME), getTargetSheet(new Date())].filter(s => s);
+  const sheets = [getNamedSheet_(ss, TEMPLATE_SHEET_NAME), getTargetSheet(new Date())].filter(s => s);
   return sheets.map(sheet => rebuildStockColorRules_(sheet, false)).join(' / ');
 }
 

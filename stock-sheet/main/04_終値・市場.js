@@ -609,19 +609,21 @@ function createNextMonthSheetIfNeeded(currentYear, currentMonth, startMs) {
  * 中断しても安全に再開できる作り(シートが既にあれば作り直さず、未入力の日だけ続きから埋める)。
  */
 function createMonthSheet_(nextYear, nextMonth, startMs) {
-  const newSheetName = nextMonth + '月' + String(nextYear).slice(-2) + '年';
+  const newSheetName = jpMonthSheetName_(nextYear, nextMonth);
 
   const ss = getMainSpreadsheet();
-  let newSheet = ss.getSheetByName(newSheetName);
+  let newSheet = ss.getSheetByName(newSheetName) || ss.getSheetByName(legacyJpMonthSheetName_(nextYear, nextMonth));
   const daysInMonth = getDaysInMonth(nextYear, nextMonth);
 
   if (!newSheet) {
-    const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
+    const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
     if (!template) return '「' + TEMPLATE_SHEET_NAME + '」シートが見つからないため、' + newSheetName + ' シートを作成できませんでした';
     newSheet = template.copyTo(ss);
     newSheet.setName(newSheetName);
+    // 並び: TP JP・TP US の右に、新しい月ほど左。同じ月は JP・US の順(US は 13_米国株 が JP のすぐ右に置く)
+    const anchor = getNamedSheet_(ss, US_TEMPLATE_SHEET_NAME) || template;
     ss.setActiveSheet(newSheet);
-    ss.moveActiveSheet(template.getIndex() + 1);
+    ss.moveActiveSheet(anchor.getIndex() + 1);
     newSheet.setFrozenRows(5);
   }
 
