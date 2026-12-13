@@ -22,10 +22,13 @@
   #pages { padding: 0 0 14px 14px; }
 
   .page { width: 390px; height: 844px; background: #fff; display: flex; flex-direction: column; margin-bottom: 14px; overflow: hidden; }
-  .head { background: var(--navy); color: #fff; padding: 12px 18px 11px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-  .head .title { font-size: 21px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
-  .head .title small { font-size: 11px; font-weight: 500; opacity: .8; margin-left: 6px; }
-  .head .sub { font-size: 10px; opacity: .8; white-space: nowrap; }
+  /* 上の帯は横に3つに分け、真ん中はあける(iPhone のカメラの位置で、画面が無い) */
+  .head { background: var(--navy); color: #fff; padding: 12px 22px 10px; display: flex; justify-content: space-between; align-items: flex-end; }
+  .head .side { width: 33%; white-space: nowrap; }
+  .head .side.r { text-align: right; }
+  .head .small { font-size: 11px; opacity: .8; line-height: 1.3; }
+  .head .big { font-size: 24px; font-weight: 700; line-height: 1.15; }
+  .head .side.r .big { font-size: 18px; }
 
   .grid { display: grid; grid-template-columns: repeat(7, 1fr); padding: 10px 14px 6px; gap: 3px; }
   .grid .dow { text-align: center; font-size: 10px; font-weight: 700; color: var(--sub); padding-bottom: 2px; }
@@ -86,11 +89,14 @@
 
   function header(full) {
     const h = el('div', 'head');
-    const t = el('div', 'title', D.year + '年' + D.month + '月');
-    t.appendChild(el('small', null, full ? '決算発表' : 'つづき'));
-    h.appendChild(t);
-    // 「2026/12/11 19:00」→「12/11 19:00時点」
-    h.appendChild(el('div', 'sub', '発表 ' + D.count + '銘柄 ・ ' + String(D.now).replace(/^\d{4}\//, '') + '時点'));
+    const l = el('div', 'side');
+    l.appendChild(el('div', 'small', D.year));
+    l.appendChild(el('div', 'big', D.month + '月'));
+    const r = el('div', 'side r');
+    r.appendChild(el('div', 'small', full ? '決算発表' : 'つづき'));
+    r.appendChild(el('div', 'big', D.count + '銘柄'));
+    h.appendChild(l);
+    h.appendChild(r);
     return h;
   }
 
@@ -199,7 +205,7 @@
         body.appendChild(block);
       }
     });
-    pages.forEach((p, i) => p.querySelector('.head .sub').textContent += ' ・ ' + (i + 1) + '/' + pages.length);
+    pages.forEach((p, i) => { p.querySelector('.head .side.r .small').textContent += ' ' + (i + 1) + '/' + pages.length; });
     return pages;
   }
 
