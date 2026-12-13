@@ -4,6 +4,7 @@
 //  ・終値はドル、前日比は前の取引日の終値からの変化率、売買代金は 終値×出来高 を百万ドルにしたもの
 //  ・前日比の基準は通常取引の終値(現地16:00、日本時間で冬は翌朝6:00・夏は翌朝5:00)。プレ・アフター・夜間取引は入れない
 //  ・銘柄の一覧は「TP US」が元。銘柄の追加・削除はテンプレートと米株の月次シートの全部に行う
+//    (「新規銘柄を追加」「銘柄を削除」の「米国株」タブから)
 //  ・データは Yahoo のチャート API(日本株と同じ。ティッカーに .T を付けない)
 // 時間主導トリガー updateUsDailyClose を毎朝7時台に動かす(米国の大引けのあと)。
 // 新しい月の最初の取引日の分を入れるときに、その月のシートをテンプレートから作る。
@@ -326,16 +327,25 @@ function updateUsDailyClose() {
 
 // ---- メニュー ----
 
-/** 「米国株 → 米国株を追加」 */
-function addUsStockUI() {
-  const ui = SpreadsheetApp.getUi();
-  const res = ui.prompt('米国株を追加', 'ティッカーを入力してください(例: NVDA、AAPL、BRK.B)', ui.ButtonSet.OK_CANCEL);
-  if (res.getSelectedButton() !== ui.Button.OK) return;
-  runLibFromMenu_(() => addUsStock(res.getResponseText()), '追加しました', '米国株の追加に失敗しました');
+// 米国株の追加・削除は、日本株と同じ「新規銘柄を追加」(StockInputDialog)・「銘柄を削除」(DeleteStockDialog)の「米国株」タブから行う。
+
+/** StockInputDialog・DeleteStockDialog(米国株のタブ)から: 登録済みの米国株 [{code, name}] */
+function getUsStockList() {
+  const template = getNamedSheet_(getMainSpreadsheet(), US_TEMPLATE_SHEET_NAME);
+  return template ? readUsStockBlocks_(template).map(b => ({ code: b.code, name: b.name })) : [];
+}
+
+/** StockInputDialog(米国株のタブ)から: 追加して {code, name, message} を返す */
+function addUsStockFromDialog(ticker) {
+  return addUsStockCore_(ticker);
 }
 
 /** ティッカーを確かめて、TP US と米株の月次シートの全部に足し、今月(と前の月のシートがあればその月)の分を埋める */
 function addUsStock(ticker) {
+  return addUsStockCore_(ticker).message;
+}
+
+function addUsStockCore_(ticker) {
   const code = usNormalizeTicker_(ticker);
   if (!/^[A-Z][A-Z0-9-]{0,9}$/.test(code)) throw new Error('ティッカーの形が正しくありません: ' + ticker);
   const chart = usParseChart_(UrlFetchApp.fetch(usChartUrl_(code, '3mo'), { muteHttpExceptions: true }));
@@ -347,7 +357,7 @@ function addUsStock(ticker) {
   return withStockColumnLock_('米国株を追加', () => {
     const ss = getMainSpreadsheet();
     const template = getUsTemplateSheet_(ss);
-    if (readUsStockBlocks_(template).some(b => b.code === code)) return code + '(' + name + ')はもう入っています';
+    if (readUsStockBlocks_(template).some(b => b.code === code)) return { code: code, name: name, message: code + '(' + name + ')はもう入っています' };
     usAddStockBlock_(template, code, name);
     const last = usLastCompletedSession_(new Date());
     getUsMonthSheet_(ss, last.getFullYear(), last.getMonth() + 1, true); // 今月のシートが無ければ作る(テンプレートから作るので、足した銘柄も入る)
@@ -357,20 +367,14 @@ function addUsStock(ticker) {
       if (!readUsStockBlocks_(sheet).some(b => b.code === code)) usAddStockBlock_(sheet, code, name);
       filled += usFillSheet_(sheet, fetched.data, date => date <= last, code);
     });
-    return code + '(' + name + ')を追加しました。終値を' + filled + '日分入れました';
+    return { code: code, name: name, message: code + '(' + name + ')を追加しました。終値を' + filled + '日分入れました' };
   });
 }
 
-/** 「米国株 → 米国株を削除」 */
-function deleteUsStockUI() {
-  const ui = SpreadsheetApp.getUi();
-  const ss = getMainSpreadsheet();
-  const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
-  const list = template ? readUsStockBlocks_(template).map(b => b.code + '(' + b.name + ')').join('、') : '';
-  if (!list) { ui.alert('米国株はまだありません'); return; }
-  const res = ui.prompt('米国株を削除', '削除するティッカーを入力してください。TP US と、米株の月次シートの全部から列ごと消えます(元に戻せません)。\n今の銘柄: ' + list, ui.ButtonSet.OK_CANCEL);
-  if (res.getSelectedButton() !== ui.Button.OK) return;
-  runLibFromMenu_(() => deleteUsStock(res.getResponseText()), '削除しました', '米国株の削除に失敗しました');
+/** DeleteStockDialog(米国株のタブ)の「削除する」から: 選んだ米国株を順に削除し、結果をまとめて返す */
+function deleteUsStocksFromDialog(codes) {
+  if (!codes || codes.length === 0) throw new Error('削除する銘柄が選ばれていません');
+  return codes.map(code => deleteUsStock(String(code))).join('\n');
 }
 
 function deleteUsStock(ticker) {
@@ -390,7 +394,7 @@ function deleteUsStock(ticker) {
   });
 }
 
-/** 「米国株 → 米国株の終値を今すぐ更新」 */
+/** 「データ更新 → 米国株の終値を今すぐ更新」 */
 function runUpdateUsDailyCloseFromMenu() {
   runLibFromMenu_(updateUsDailyClose, '米国株の終値を更新しました', '米国株の終値の更新に失敗しました');
 }

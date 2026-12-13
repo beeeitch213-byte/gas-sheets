@@ -94,6 +94,26 @@
         border: 1px solid #b71c1c;
         border-radius: 3px;
       }
+      .tabs {
+        display: flex;
+        border-bottom: 1px solid #ddd;
+        margin-bottom: 8px;
+      }
+      .tab {
+        flex: 1;
+        padding: 7px 0;
+        border: none;
+        border-bottom: 3px solid transparent;
+        background: none;
+        font-size: 13px;
+        color: #666;
+        cursor: pointer;
+      }
+      .tab.active {
+        color: #1a73e8;
+        border-bottom-color: #1a73e8;
+        font-weight: bold;
+      }
       button.danger:disabled {
         background: #e6a1a1;
         border-color: #e6a1a1;
@@ -101,6 +121,11 @@
     </style>
   </head>
   <body>
+    <div class="tabs" id="tabs">
+      <button type="button" class="tab active" id="tabJp" onclick="setMarket('jp')">日本株</button>
+      <button type="button" class="tab" id="tabUs" onclick="setMarket('us')">米国株</button>
+    </div>
+
     <!-- 選ぶ画面 -->
     <div id="selectView" class="view">
       <input type="text" id="searchBox" placeholder="銘柄コード(例: 7203)または銘柄名で絞り込み">
@@ -109,9 +134,13 @@
 
     <!-- 確認画面 -->
     <div id="confirmView" class="view hidden">
-      <div class="warning">
+      <div class="warning" id="warningJp">
         次の銘柄を、当月シート・TP JP・DB シートから削除します。<br>
         DB シートに蓄積された過去の終値データも失われます。元に戻せません。
+      </div>
+      <div class="warning" id="warningUs" style="display:none;">
+        次の米国株を、TP US と米国株の月次シート(US 月/年)の全部から列ごと削除します。<br>
+        過去の月の終値データも失われます。元に戻せません。
       </div>
       <ul id="confirmList" class="list"></ul>
     </div>
@@ -127,13 +156,31 @@
     <script>
       let stocks = [];        // 登録銘柄 [{code, name}](当月シートの並び順)
       let selectedCodes = []; // チェックした銘柄コード
+      let market = 'jp';      // 'jp'(日本株) / 'us'(米国株)
+
+      /** 日本株・米国株の切り替え(選んでいた銘柄は外す) */
+      function setMarket(m) {
+        if (m === market) return;
+        market = m;
+        document.getElementById('tabJp').classList.toggle('active', m === 'jp');
+        document.getElementById('tabUs').classList.toggle('active', m === 'us');
+        document.getElementById('searchBox').placeholder = m === 'us' ? 'ティッカー(例: NVDA)または銘柄名で絞り込み' : '銘柄コード(例: 7203)または銘柄名で絞り込み';
+        document.getElementById('searchBox').value = '';
+        selectedCodes = [];
+        stocks = [];
+        document.getElementById('stockList').innerHTML = '<li class="empty">読み込み中…</li>';
+        setStatus('');
+        loadStocks();
+      }
 
       window.addEventListener('load', loadStocks);
       document.getElementById('searchBox').addEventListener('input', renderStockList);
 
       function loadStocks() {
+        const forMarket = market;
         google.script.run
           .withSuccessHandler(function(items) {
+            if (forMarket !== market) return; // 読み込み中にタブを切り替えた
             stocks = items;
             // 削除済みなどでいなくなった銘柄は選択から外す
             selectedCodes = selectedCodes.filter(function(code) { return stocks.some(function(s) { return s.code === code; }); });
@@ -143,7 +190,7 @@
             document.getElementById('stockList').innerHTML = '';
             setStatus('読み込みに失敗しました: ' + err.message, '#d32f2f');
           })
-          .getCurrentStockOrder();
+          [market === 'us' ? 'getUsStockList' : 'getCurrentStockOrder']();
       }
 
       function setStatus(text, color) {
@@ -196,6 +243,7 @@
       }
 
       function setView(confirm) {
+        document.getElementById('tabs').style.display = confirm ? 'none' : 'flex'; // 確認画面では切り替えない
         document.getElementById('selectView').classList.toggle('hidden', confirm);
         document.getElementById('confirmView').classList.toggle('hidden', !confirm);
         document.getElementById('nextBtn').classList.toggle('hidden', confirm);
@@ -217,6 +265,8 @@
           li.textContent = label(code);
           list.appendChild(li);
         });
+        document.getElementById('warningJp').style.display = market === 'us' ? 'none' : 'block';
+        document.getElementById('warningUs').style.display = market === 'us' ? 'block' : 'none';
         setStatus(selectedCodes.length + '銘柄を削除します', '#d32f2f');
         setView(true);
       }
@@ -238,7 +288,7 @@
             setStatus('削除に失敗しました: ' + err.message, '#d32f2f');
             loadStocks(); // 途中まで削除できた銘柄があれば一覧から消す
           })
-          .deleteStocksFromDialog(selectedCodes.slice());
+          [market === 'us' ? 'deleteUsStocksFromDialog' : 'deleteStocksFromDialog'](selectedCodes.slice());
       }
     </script>
   </body>
