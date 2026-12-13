@@ -46,7 +46,7 @@ function buildKessanMonth_(year, month) {
     }
     let overseas = [];
     try {
-      const r = fetchOverseasEarnings_();
+      const r = fetchOverseasEarnings_(ss);
       overseas = r.releases;
       warnings.push.apply(warnings, r.warnings);
     } catch (e) {
