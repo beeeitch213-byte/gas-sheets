@@ -1,4 +1,4 @@
-// ==== JPX投資部門別売買状況(売買状況シート) ====
+// ==== JPX投資部門別売買状況(T/V DB シート) ====
 // 2026年9月29日掲載分からJPXのファイル形式が変更された:
 //   旧形式(〜2026/9/18掲載): 株数ファイルと金額ファイル(stock_val_1_*)が別、市場ごとに金額のPDFをテキスト解析
 //   新形式(2026/9/29掲載〜): 1ファイル(stock_1_w_YYYYMMDD_YYYYMMDD)に株数・金額が統合、縦軸=市場横軸=投資部門別の
@@ -7,7 +7,8 @@
 // 本機能は「終値・前日比を更新(日付入力)」と同様、日付(または期間)を指定すると、その日が含まれる週を
 // 自動的に判定して取得・解析・反映する。新形式/旧形式どちらの週も自動判別して処理する
 // (「投資部門別売買状況を更新(最新週)」「...の過去分を取得」という旧来の2つの機能を統合したもの)。
-const JPX_STATS_SHEET_NAME = '売買状況';
+// シートの名前は T/V DB(Trading Volume/Value of Stocks database)。前の名前「売買状況」のシートも探す(getNamedSheet_)
+const JPX_STATS_SHEET_NAME = 'T/V DB';
 
 // アーカイブページ(00-00-archives-NN.html)は2026年10月時点でNN=10(2016年)まで開示されていることを確認済み。
 // 将来さらに古い年が追加/削除される可能性があるため、2027年以降に実際の開示範囲を確認して必要なら調整する。
@@ -478,7 +479,7 @@ function writeJpxBlockAtRow_(sheet, baseRow, startDate, endDate, parsedData) {
 }
 
 /**
- * 売買状況シートの各週ブロック(5行目から9行ごと)の先頭行と、その週の開始日・終了日を上から順に返す。
+ * T/V DB シートの各週ブロック(5行目から9行ごと)の先頭行と、その週の開始日・終了日を上から順に返す。
  * A列の週ラベルは次の形式が混在しうる(①が現行、②〜④は一括変換前の古い形式):
  *   ① 現行: A(r)=「2026(改行)09/28〜 10/02」(9行マージ)
  *   ② 3段形式: A(r)=「2026」、A(r+3)=「09/28〜」、A(r+6)=「10/02」(各3行マージ)
@@ -539,9 +540,9 @@ function jpxDateKey_(d) {
   return Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd');
 }
 
-/** 売買状況シートのスパークライン(総計の推移・差引き)を描き直す。一連の書き込みの最後に1回だけ呼ぶ */
+/** T/V DB シートのスパークライン(総計の推移・差引き)を描き直す。一連の書き込みの最後に1回だけ呼ぶ */
 function redrawJpxCharts_() {
-  const sheet = getMainSpreadsheet().getSheetByName(JPX_STATS_SHEET_NAME);
+  const sheet = getNamedSheet_(getMainSpreadsheet(), JPX_STATS_SHEET_NAME);
   if (!sheet) return;
   clearJpxSparklineMerges(sheet);
   const totalColValues = readJpxTotalColumn_(sheet);
@@ -558,8 +559,8 @@ function redrawJpxCharts_() {
  */
 function upsertJpxWeekToSheet_(parsedData, weekStartDate, weekEndDate) {
   const ss = getMainSpreadsheet();
-  const sheet = ss.getSheetByName(JPX_STATS_SHEET_NAME);
-  if (!sheet) { Logger.log('売買状況シートが見つかりません'); return; }
+  const sheet = getNamedSheet_(ss, JPX_STATS_SHEET_NAME);
+  if (!sheet) { Logger.log(JPX_STATS_SHEET_NAME + ' シートが見つかりません'); return; }
 
   const targetKey = jpxDateKey_(weekStartDate);
   const blocks = listJpxBlocks_(sheet);
@@ -621,7 +622,7 @@ function updateJpxStatsForDateRangeInput(startDateStr, endDateStr, forceRefetch)
   if (start > end) return '開始日は終了日より前の日付にしてください';
 
   const ss = getMainSpreadsheet();
-  const sheet = ss.getSheetByName(JPX_STATS_SHEET_NAME);
+  const sheet = getNamedSheet_(ss, JPX_STATS_SHEET_NAME);
   const existingWeeks = {}; // 週の開始日(yyyy-MM-dd)で判定(旧形式の年なしラベルにも対応)
   if (sheet) {
     listJpxBlocks_(sheet).forEach(b => { if (b.startDate) existingWeeks[jpxDateKey_(b.startDate)] = true; });
@@ -721,7 +722,7 @@ function updateJpxStatsForLatestWeek() {
   const expectedSunday = new Date(expectedMonday.getFullYear(), expectedMonday.getMonth(), expectedMonday.getDate() + 6);
 
   // 週の開始日は月曜とは限らない(例: 2026/9/24〜9/25)ので、その週の範囲に開始日があるかで判定する
-  const sheet = getMainSpreadsheet().getSheetByName(JPX_STATS_SHEET_NAME);
+  const sheet = getNamedSheet_(getMainSpreadsheet(), JPX_STATS_SHEET_NAME);
   if (sheet && listJpxBlocks_(sheet).some(b => b.startDate && b.startDate >= expectedMonday && b.startDate <= expectedSunday)) {
     const message = '投資部門別: 掲載済みの最新週(' + fmt(expectedMonday) + 'の週)まで取得済みです';
     Logger.log(message);
