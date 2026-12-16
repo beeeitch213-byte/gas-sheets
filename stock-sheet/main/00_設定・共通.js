@@ -70,7 +70,7 @@ function monthSheetRank_(name) {
 }
 
 /**
- * 作った月次シートを決まった場所に動かす。月次シートは、ほかのシート(DB・TP JP・TP US・T/V DB・空売り集計・プログラムなど)の
+ * 作った月次シートを決まった場所に動かす。月次シートは、ほかのシート(DB・T/V DB・TP JP・TP US・空売り集計・プログラムなど)の
  * 右に、新しい月ほど左で並ぶ(同じ月は JP・US の順)。自分より右に来る月次シートのうち一番左のもののすぐ左に置き、
  * そういうシートが無ければ、ほかの月次シートの右(月次シートが無ければ一番右)に置く。
  * タブの色はテンプレート(TP JP・TP US)と同じにする。
@@ -101,7 +101,7 @@ function placeMonthSheet_(ss, sheet, template) {
 /**
  * シートの名前を新しい形式にして、並べ直す(何度実行しても同じ結果になる)。
  *  名前: テンプレート → TP JP、データベース → DB、売買状況 → T/V DB、11月26年 → JP 11/26
- *  並び: DB → TP JP → TP US → ほかのシート(T/V DB・空売り集計・プログラムなど。今の順のまま)→ 月次シート(新しい月ほど左、同じ月は JP・US の順)
+ *  並び: DB → T/V DB → TP JP → TP US → ほかのシート(空売り集計・プログラムなど。今の順のまま)→ 月次シート(新しい月ほど左、同じ月は JP・US の順)
  * 数式・グラフの中のシート名は、シートの名前を変えると Google スプレッドシートが自動で直す。
  */
 function renameSheetsToNewFormat() {
@@ -126,7 +126,7 @@ function renameSheetsToNewFormat() {
   // 並べ直す
   const sheets = ss.getSheets();
   const rankOf = s => monthSheetRank_(s.getName());
-  const special = [DB_SHEET_NAME, TEMPLATE_SHEET_NAME, US_TEMPLATE_SHEET_NAME];
+  const special = [DB_SHEET_NAME, JPX_STATS_SHEET_NAME, TEMPLATE_SHEET_NAME, US_TEMPLATE_SHEET_NAME];
   const others = sheets.filter(s => special.indexOf(s.getName()) === -1 && rankOf(s) === null);
   const months = sheets.filter(s => rankOf(s) !== null).sort((a, b) => rankOf(b) - rankOf(a));
   const wanted = special.map(n => ss.getSheetByName(n)).filter(s => s).concat(others, months);
