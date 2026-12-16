@@ -3,8 +3,8 @@
 //  ・行は米国の取引日(6〜36行目=1〜31日)。米国の休場日(土日・NYSE の休場日)は、日本株と同じく文字を入れずグレーで塗る
 //  ・終値はドル、前日比は前の取引日の終値からの変化率、売買代金は 終値×出来高 を百万ドルにしたもの
 //  ・前日比の基準は通常取引の終値(現地16:00、日本時間で冬は翌朝6:00・夏は翌朝5:00)。プレ・アフター・夜間取引は入れない
-//  ・銘柄の一覧は「TP US」が元。銘柄の追加・削除はテンプレートと米株の月次シートの全部に行う
-//    (「新規銘柄を追加」「銘柄を削除」の「米国株」タブから)
+//  ・銘柄の一覧は「TP US」が元。銘柄の追加・削除・並び替えはテンプレートと米株の月次シートの全部に行う
+//    (「新規銘柄を追加」「銘柄を削除」「銘柄を並び替え」の「米国株」タブから)
 //  ・データは Yahoo のチャート API(日本株と同じ。ティッカーに .T を付けない)
 // 時間主導トリガー updateUsDailyClose を毎朝7時台に動かす(米国の大引けのあと)。
 // 新しい月の最初の取引日の分を入れるときに、その月のシートをテンプレートから作る。
@@ -305,7 +305,7 @@ function updateUsDailyClose() {
   const ss = getMainSpreadsheet();
   const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
   const codes = template ? readUsStockBlocks_(template).map(b => b.code) : [];
-  if (codes.length === 0) return '米国株: 銘柄がありません(「機能 → 米国株 → 米国株を追加」で足してください)';
+  if (codes.length === 0) return '米国株: 銘柄がありません(「新規銘柄を追加」の「米国株」タブから足してください)';
 
   const last = usLastCompletedSession_(new Date());
   const from = new Date(last.getFullYear(), last.getMonth(), last.getDate() - US_LOOKBACK_DAYS);
@@ -392,6 +392,52 @@ function deleteUsStock(ticker) {
     });
     return count > 0 ? code + 'を' + count + '枚のシートから削除しました' : code + 'は見つかりませんでした';
   });
+}
+
+/**
+ * ReorderDialog(米国株のタブ)の「この順番で適用」から: TP US と米株の月次シートの全部の銘柄の列を、この順番に並べ替える。
+ * 米株のシートは過去のシート連動の対象ではないので、全部のシートをここで並べ替える。
+ */
+function reorderUsStocks(orderedCodes) {
+  const order = Array.from(new Set((orderedCodes || []).map(c => String(c))));
+  if (order.length === 0) throw new Error('並べ替える銘柄がありません');
+  return withStockColumnLock_('米国株の並び替え', () => {
+    const ss = getMainSpreadsheet();
+    const sheets = [ss.getSheetByName(US_TEMPLATE_SHEET_NAME)].concat(listUsMonthSheets_(ss)).filter(s => s);
+    const changed = sheets.filter(sheet => usReorderSheet_(sheet, order)).map(sheet => sheet.getName());
+    return changed.length > 0
+      ? '米国株の並び替え完了: ' + changed.join('・') + 'を並べ替えました'
+      : '米国株: 並び替えはありません(変更なし)';
+  });
+}
+
+/**
+ * 1枚の米株シートの銘柄の列(3列単位)を order の順に動かす。order に無い銘柄(ダイアログを開いたあとに足した銘柄など)は、
+ * 今の順番のまま後ろに置く。列ごと動かすので、休場日のグレー・書式・スパークライン(自分の列を見る式)も一緒に動く。動かしたら true
+ */
+function usReorderSheet_(sheet, order) {
+  const blocks = readUsStockBlocks_(sheet);
+  blocks.forEach((b, i) => {
+    if (b.col !== US_STOCK_START_COL + i * STOCK_COL_WIDTH) {
+      throw new Error(sheet.getName() + ' の銘柄の列が3列ごとに並んでいません(' + columnToLetter(b.col) + '列の ' + b.code + ')');
+    }
+  });
+  const now = blocks.map(b => b.code);
+  const wanted = order.filter(c => now.indexOf(c) !== -1);
+  now.forEach(c => { if (wanted.indexOf(c) === -1) wanted.push(c); });
+  if (wanted.join('\n') === now.join('\n')) return false;
+  // 左から順に、その位置に来る銘柄を動かす(動かすのはいつも左向き)
+  wanted.forEach((code, i) => {
+    const from = now.indexOf(code);
+    if (from === i) return;
+    const col = US_STOCK_START_COL + from * STOCK_COL_WIDTH;
+    sheet.moveColumns(sheet.getRange(columnToLetter(col) + ':' + columnToLetter(col + STOCK_COL_WIDTH - 1)),
+      US_STOCK_START_COL + i * STOCK_COL_WIDTH);
+    now.splice(from, 1);
+    now.splice(i, 0, code);
+  });
+  usRebuildChangeColors_(sheet); // 前日比の色のルールを、新しい列の並びで作り直す
+  return true;
 }
 
 /** 「データ更新 → 米国株の終値を今すぐ更新」 */
