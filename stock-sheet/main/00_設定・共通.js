@@ -61,9 +61,47 @@ function jpMonthSheetName_(year, month) {
 }
 
 /**
- * シートの名前を新しい形式にして、並べ直す(1回だけ使う。何度実行しても同じ結果になる)。
+ * 月次シート(JP・US)の並びの順位。大きいほど左(新しい月ほど左、同じ月は JP・US の順)。月次シートでなければ null
+ */
+function monthSheetRank_(name) {
+  const jp = parseYearMonthFromSheetName(name), us = parseUsMonthSheetName_(name);
+  const ym = jp || us;
+  return ym ? (ym.year * 12 + ym.month) * 2 + (us ? 0 : 1) : null;
+}
+
+/**
+ * 作った月次シートを決まった場所に動かす。月次シートは、ほかのシート(DB・TP JP・TP US・売買状況・空売り集計・プログラムなど)の
+ * 右に、新しい月ほど左で並ぶ(同じ月は JP・US の順)。自分より右に来る月次シートのうち一番左のもののすぐ左に置き、
+ * そういうシートが無ければ、ほかの月次シートの右(月次シートが無ければ一番右)に置く。
+ * タブの色はテンプレート(TP JP・TP US)と同じにする。
+ */
+function placeMonthSheet_(ss, sheet, template) {
+  try {
+    if (template) sheet.setTabColor(template.getTabColor()); // テンプレートに色が無ければ色も無し
+  } catch (e) {} // 色を付けられなくても、シートは使える
+  const rank = monthSheetRank_(sheet.getName());
+  if (rank === null) return;
+  const others = ss.getSheets().filter(s => s.getSheetId() !== sheet.getSheetId());
+  const after = others.find(s => { const r = monthSheetRank_(s.getName()); return r !== null && r < rank; });
+  let pos;
+  if (after) {
+    pos = after.getIndex(); // 動かす前の位置。自分がそれより右にいれば、そこに入るとそのシートが1つ右へずれる
+    if (sheet.getIndex() < pos) pos -= 1;
+  } else {
+    const lastMonth = others.filter(s => monthSheetRank_(s.getName()) !== null).pop();
+    pos = lastMonth ? lastMonth.getIndex() + (sheet.getIndex() < lastMonth.getIndex() ? 0 : 1) : ss.getNumSheets();
+  }
+  if (sheet.getIndex() === pos) return;
+  try {
+    ss.setActiveSheet(sheet);
+    ss.moveActiveSheet(pos);
+  } catch (e) {} // 並べ替えられなくても、シートは使える
+}
+
+/**
+ * シートの名前を新しい形式にして、並べ直す(何度実行しても同じ結果になる)。
  *  名前: テンプレート → TP JP、データベース → DB、11月26年 → JP 11/26
- *  並び: ほかのシート(売買状況・空売り集計・プログラムなど)→ DB → TP JP → TP US → 月次シート(新しい月ほど左、同じ月は JP・US の順)
+ *  並び: DB → TP JP → TP US → ほかのシート(売買状況・空売り集計・プログラムなど。今の順のまま)→ 月次シート(新しい月ほど左、同じ月は JP・US の順)
  * 数式・グラフの中のシート名は、シートの名前を変えると Google スプレッドシートが自動で直す。
  */
 function renameSheetsToNewFormat() {
@@ -86,18 +124,11 @@ function renameSheetsToNewFormat() {
 
   // 並べ直す
   const sheets = ss.getSheets();
-  const monthKey = s => {
-    const jp = parseYearMonthFromSheetName(s.getName()), us = parseUsMonthSheetName_(s.getName());
-    const ym = jp || us;
-    return ym ? { order: ym.year * 12 + ym.month, us: !!us } : null;
-  };
+  const rankOf = s => monthSheetRank_(s.getName());
   const special = [DB_SHEET_NAME, TEMPLATE_SHEET_NAME, US_TEMPLATE_SHEET_NAME];
-  const others = sheets.filter(s => special.indexOf(s.getName()) === -1 && !monthKey(s));
-  const months = sheets.filter(s => monthKey(s)).sort((a, b) => {
-    const ka = monthKey(a), kb = monthKey(b);
-    return kb.order - ka.order || (ka.us ? 1 : 0) - (kb.us ? 1 : 0);
-  });
-  const wanted = others.concat(special.map(n => ss.getSheetByName(n)).filter(s => s), months);
+  const others = sheets.filter(s => special.indexOf(s.getName()) === -1 && rankOf(s) === null);
+  const months = sheets.filter(s => rankOf(s) !== null).sort((a, b) => rankOf(b) - rankOf(a));
+  const wanted = special.map(n => ss.getSheetByName(n)).filter(s => s).concat(others, months);
   wanted.forEach((sheet, i) => {
     if (sheet.getIndex() === i + 1) return;
     ss.setActiveSheet(sheet);
