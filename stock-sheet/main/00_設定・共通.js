@@ -11,7 +11,7 @@
  *   05_データベース・書式  データベースシート、スパークライン、書式の再適用
  *   06_信用残          JPX日次信用残(mtall.pdf)の解析と書き込み
  *   07_空売り集計      空売り集計シート
- *   08_投資部門別      投資部門別売買状況(売買状況シート)
+ *   08_投資部門別      投資部門別売買状況(T/V DB シート。前の名前は売買状況)
  *   09_チャート        ボタンチャート(ChartDialog)用のデータ組み立て
  *   10_決算情報        決算情報取得銘柄(決算評価のチャットの担当)
  *   11_過去シート連動  過去の月次シートを当月の銘柄・並び順に合わせる
@@ -40,7 +40,7 @@ const DB_SHEET_NAME = 'DB';
 
 // 2026/12 にシートの名前を変えた(テンプレート → TP JP、データベース → DB、11月26年 → JP 11/26)。
 // 「データ修正 → シート名を新しい形式にする」を実行するまでは、前の名前のシートも探す
-const LEGACY_SHEET_NAMES_ = { 'TP JP': 'テンプレート', 'DB': 'データベース' };
+const LEGACY_SHEET_NAMES_ = { 'TP JP': 'テンプレート', 'DB': 'データベース', 'T/V DB': '売買状況' };
 
 /** 名前でシートを探す(無ければ前の名前でも探す) */
 function getNamedSheet_(ss, name) {
@@ -70,7 +70,7 @@ function monthSheetRank_(name) {
 }
 
 /**
- * 作った月次シートを決まった場所に動かす。月次シートは、ほかのシート(DB・TP JP・TP US・売買状況・空売り集計・プログラムなど)の
+ * 作った月次シートを決まった場所に動かす。月次シートは、ほかのシート(DB・TP JP・TP US・T/V DB・空売り集計・プログラムなど)の
  * 右に、新しい月ほど左で並ぶ(同じ月は JP・US の順)。自分より右に来る月次シートのうち一番左のもののすぐ左に置き、
  * そういうシートが無ければ、ほかの月次シートの右(月次シートが無ければ一番右)に置く。
  * タブの色はテンプレート(TP JP・TP US)と同じにする。
@@ -100,8 +100,8 @@ function placeMonthSheet_(ss, sheet, template) {
 
 /**
  * シートの名前を新しい形式にして、並べ直す(何度実行しても同じ結果になる)。
- *  名前: テンプレート → TP JP、データベース → DB、11月26年 → JP 11/26
- *  並び: DB → TP JP → TP US → ほかのシート(売買状況・空売り集計・プログラムなど。今の順のまま)→ 月次シート(新しい月ほど左、同じ月は JP・US の順)
+ *  名前: テンプレート → TP JP、データベース → DB、売買状況 → T/V DB、11月26年 → JP 11/26
+ *  並び: DB → TP JP → TP US → ほかのシート(T/V DB・空売り集計・プログラムなど。今の順のまま)→ 月次シート(新しい月ほど左、同じ月は JP・US の順)
  * 数式・グラフの中のシート名は、シートの名前を変えると Google スプレッドシートが自動で直す。
  */
 function renameSheetsToNewFormat() {
@@ -117,6 +117,7 @@ function renameSheetsToNewFormat() {
   };
   rename(ss.getSheetByName(LEGACY_SHEET_NAMES_[TEMPLATE_SHEET_NAME]), TEMPLATE_SHEET_NAME);
   rename(ss.getSheetByName(LEGACY_SHEET_NAMES_[DB_SHEET_NAME]), DB_SHEET_NAME);
+  rename(ss.getSheetByName(LEGACY_SHEET_NAMES_[JPX_STATS_SHEET_NAME]), JPX_STATS_SHEET_NAME);
   ss.getSheets().forEach(sheet => {
     const m = sheet.getName().match(/^(\d+)月(\d+)年$/);
     if (m) rename(sheet, jpMonthSheetName_(2000 + parseInt(m[2], 10), parseInt(m[1], 10)));
