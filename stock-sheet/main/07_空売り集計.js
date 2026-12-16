@@ -217,46 +217,6 @@ function updateShortSellSparklines_(sheet) {
   });
 }
 
-/**
- * 空売り集計シートの見出し(フォーマット崩れ時の復旧用)。
- * 既に業種名が入っている場合はスキップするため、何度実行しても安全。
- */
-function setupShortSellSheetHeaders() {
-  const ss = getMainSpreadsheet();
-  let sheet = ss.getSheetByName(SHORT_SELL_SHEET_NAME);
-  if (!sheet) sheet = ss.insertSheet(SHORT_SELL_SHEET_NAME);
-
-  if (sheet.getRange(3, 3).getValue() === SHORT_SELL_COLUMN_BLOCKS[0].label) {
-    sheet.setFrozenRows(6);
-    sheet.setFrozenColumns(2);
-    return '空売り集計シート: 見出しは設定済みのためスキップしました';
-  }
-
-  sheet.getRange(1, 1, 6, 2 + SHORT_SELL_COLUMN_BLOCKS.length * 2).clearContent();
-  sheet.getRange(4, 2).setValue('チャート');
-  sheet.getRange(6, 1).setValue('日付');
-
-  SHORT_SELL_COLUMN_BLOCKS.forEach(block => {
-    const headerCell = sheet.getRange(3, block.col, 1, 2);
-    if (headerCell.isPartOfMerge()) headerCell.breakApart();
-    headerCell.merge().setValue(block.label);
-    sheet.getRange(6, block.col).setValue('売買代金');
-    sheet.getRange(6, block.col + 1).setValue('比率');
-  });
-
-  SHORT_SELL_CATEGORIES.forEach((cat, i) => sheet.getRange(7 + i, 2).setValue(cat));
-
-  SHORT_SELL_COLUMN_BLOCKS.forEach(block => {
-    const isMarketTotal = block.col === 3;
-    const sparklineCell = isMarketTotal ? sheet.getRange(4, block.col, 2, 2) : sheet.getRange(4, block.col, 1, 2);
-    if (!sparklineCell.isPartOfMerge()) sparklineCell.merge();
-  });
-
-  sheet.setFrozenRows(6);
-  sheet.setFrozenColumns(2);
-  return '空売り集計シート: 見出しを設定しました';
-}
-
 /** 指定日の空売り集計データを、シート上部に新しい4行ブロックとして挿入する */
 function writeShortSellDateToSheet(dateStr, data, skipSparkline) {
   const ss = getMainSpreadsheet();

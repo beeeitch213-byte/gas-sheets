@@ -1,26 +1,13 @@
 // ==== JPX投資部門別売買状況(T/V DB シート) ====
-// 2026年9月29日掲載分からJPXのファイル形式が変更された:
-//   旧形式(〜2026/9/18掲載): 株数ファイルと金額ファイル(stock_val_1_*)が別、市場ごとに金額のPDFをテキスト解析
-//   新形式(2026/9/29掲載〜): 1ファイル(stock_1_w_YYYYMMDD_YYYYMMDD)に株数・金額が統合、縦軸=市場横軸=投資部門別の
-//     表をExcel(.xlsx)でも配布。PDFのテキスト変換は数値の欠落・順序崩れが実際に確認されたため、
-//     新形式はExcel版をGoogleスプレッドシートに変換してセル単位で読み取る(曖昧さがない)。
-// 本機能は「終値・前日比を更新(日付入力)」と同様、日付(または期間)を指定すると、その日が含まれる週を
-// 自動的に判定して取得・解析・反映する。新形式/旧形式どちらの週も自動判別して処理する
-// (「投資部門別売買状況を更新(最新週)」「...の過去分を取得」という旧来の2つの機能を統合したもの)。
-// シートの名前は T/V DB(Trading Volume/Value of Stocks database)。前の名前「売買状況」のシートも探す(getNamedSheet_)
+// JPX のファイルは 2026/9/29 掲載分(2026/9/24〜25 の週)から新形式: 1ファイル(stock_1_w_YYYYMMDD_YYYYMMDD)に
+//   株数・金額が統合、縦軸=市場・横軸=投資部門別の表を Excel(.xlsx)でも配布している。PDF のテキスト変換は
+//   数値の欠落・順序崩れが実際に確認されたため、Excel 版をセル単位で読む。それより前の週(旧形式)は取得しない。
+// 日付(または期間)を指定すると、その日が含まれる週を判定して取得・解析・反映する。
+// シートの名前は T/V DB(Trading Volume/Value of Stocks database)。
 const JPX_STATS_SHEET_NAME = 'T/V DB';
 
-// アーカイブページ(00-00-archives-NN.html)は2026年10月時点でNN=10(2016年)まで開示されていることを確認済み。
-// 将来さらに古い年が追加/削除される可能性があるため、2027年以降に実際の開示範囲を確認して必要なら調整する。
-const JPX_ARCHIVE_MAX_YEARS_BACK = 10;
-
-const JPX_MARKET_REFORM_DATE = new Date(2022, 3, 4); // 市場区分再編(プライム/スタンダード/グロース開始)。これより前の週は対象外
-
-function convertPdfUrlToText(pdfUrl) {
-  const text = fetchPdfTextFromUrl_(pdfUrl); // 変換用の一時ファイルは失敗時も含め必ず削除される
-  if (text === null) throw new Error('PDFを取得できませんでした: ' + pdfUrl);
-  return text;
-}
+// 新形式が始まった年。これより前の年のアーカイブページは見ない
+const JPX_FIRST_YEAR = 2026;
 
 const JPX_MARKETS = [
   { key: 'プライム', label: '東証プライム' },
@@ -36,107 +23,6 @@ const JPX_ALL_COLS = ['総計', '委託計', '自己計'].map((k, i) => ({ key: 
 function jpxToMillion(thousandYenValue) {
   if (thousandYenValue === null || thousandYenValue === undefined || isNaN(thousandYenValue)) return '';
   return Math.round(thousandYenValue / 1000);
-}
-
-// ---- 旧形式(〜2026/9/18掲載分。金額のみのPDF) ----
-const JPX_HEADER_CATEGORIES_OLD_ = [
-  { key: '自己計', label: '自己計' },
-  { key: '委託計', label: '委託計' },
-  { key: '総計', label: '総　計' }
-];
-
-const JPX_CATEGORIES_OLD_ = [
-  { key: '法人', label: '法　人' },
-  { key: '個人', label: '個　人' },
-  { key: '海外投資家', label: '海外投資家' },
-  { key: '証券会社', label: '証券会社' },
-  { key: '投資信託', label: '投資信託' },
-  { key: '事業法人', label: '事業法人' },
-  { key: 'その他法人等', label: 'その他法人等' },
-  { key: '金融機関', label: '金融機関' },
-  { key: '生保・損保', label: '生保・損保' },
-  { key: '都銀・地銀等', label: '都銀・地銀等' },
-  { key: '信託銀行', label: '信託銀行' },
-  { key: 'その他金融機関', label: 'その他金融機関' }
-];
-
-function isJpxAmountToken_(s) { return /^-?[\d,]+$/.test(s); }
-
-function isJpxRatioTokenOld_(s) { return /^\d{1,3}\.\d$/.test(s); }
-
-function parseJpxDirectionBlockOld_(blockText) {
-  const tokens = (blockText.match(/-?[\d,]+\.?\d*/g) || []).filter(t => isJpxAmountToken_(t) || isJpxRatioTokenOld_(t));
-  const ratioIdx = [];
-  tokens.forEach((t, i) => { if (isJpxRatioTokenOld_(t)) ratioIdx.push(i); });
-  if (ratioIdx.length < 2) return { amount: null, ratio: null, balance: null };
-
-  const between = tokens.slice(ratioIdx[0] + 1, ratioIdx[1]);
-  const after = tokens.slice(ratioIdx[1] + 1);
-  const amount2 = between.length > 0 ? between[between.length - 1] : null;
-  return {
-    amount: amount2 !== null ? parseInt(amount2.replace(/,/g, ''), 10) : null,
-    ratio: tokens[ratioIdx[1]] !== undefined ? parseFloat(tokens[ratioIdx[1]]) : null,
-    balance: after.length > 0 ? parseInt(after[0].replace(/,/g, ''), 10) : null
-  };
-}
-
-function parseJpxMarketSectionOld_(sectionText) {
-  const result = {};
-  const allCats = JPX_HEADER_CATEGORIES_OLD_.concat(JPX_CATEGORIES_OLD_);
-  const labels = allCats.map(c => c.label);
-
-  for (let i = 0; i < allCats.length; i++) {
-    const cat = allCats[i];
-    const startIdx = sectionText.indexOf(cat.label);
-    if (startIdx === -1) { result[cat.key] = null; continue; }
-
-    let endIdx = sectionText.length;
-    for (let j = 0; j < labels.length; j++) {
-      if (labels[j] === cat.label) continue;
-      const p = sectionText.indexOf(labels[j], startIdx + cat.label.length);
-      if (p !== -1 && p < endIdx) endIdx = p;
-    }
-    const block = sectionText.substring(startIdx, endIdx);
-
-    const salesIdx = block.indexOf('Sales');
-    const purchasesIdx = block.indexOf('Purchases');
-    const totalIdx = block.indexOf('合計');
-    if (salesIdx === -1 || purchasesIdx === -1 || totalIdx === -1) { result[cat.key] = null; continue; }
-
-    const sellBlock = block.substring(salesIdx, purchasesIdx);
-    const buyBlock = block.substring(purchasesIdx, totalIdx);
-    const totalBlock = block.substring(totalIdx);
-
-    const sell = parseJpxDirectionBlockOld_(sellBlock);
-    const buy = parseJpxDirectionBlockOld_(buyBlock);
-    const total = parseJpxDirectionBlockOld_(totalBlock);
-    const balance = sell.balance !== null ? sell.balance : buy.balance;
-
-    result[cat.key] = {
-      sell: sell.amount, sellRatio: sell.ratio,
-      buy: buy.amount, buyRatio: buy.ratio,
-      total: total.amount, totalRatio: total.ratio,
-      balance: balance
-    };
-  }
-  return result;
-}
-
-function parseJpxPdfTextOld_(fullText) {
-  const result = {};
-  for (let i = 0; i < JPX_MARKETS.length; i++) {
-    const m = JPX_MARKETS[i];
-    const startIdx = fullText.indexOf(m.label);
-    if (startIdx === -1) { result[m.key] = null; continue; }
-    let endIdx = fullText.length;
-    for (let j = 0; j < JPX_MARKETS.length; j++) {
-      if (JPX_MARKETS[j].key === m.key) continue;
-      const p = fullText.indexOf(JPX_MARKETS[j].label, startIdx + m.label.length);
-      if (p !== -1 && p < endIdx) endIdx = p;
-    }
-    result[m.key] = parseJpxMarketSectionOld_(fullText.substring(startIdx, endIdx));
-  }
-  return result;
 }
 
 // ---- 新形式(2026/9/29掲載分〜。株数+金額が1ファイルに統合) ----
@@ -292,8 +178,8 @@ function parseJpxXlsxRows_(valueRows) {
 }
 
 // ---- 週の判定(ファイル名・アーカイブページから対象日が含まれる週を特定) ----
-// アーカイブページ(年ごと、00-00-archives-NN.html / NN=今年からの年数)には新形式・旧形式どちらの週も
-// 一覧として載っているため、ファイル名のパターンで新旧を自動判別する。
+// アーカイブページ(年ごと、00-00-archives-NN.html / NN=今年からの年数)には旧形式の週も載っているので、
+// ファイル名が新形式(stock_1_w_)の週だけを拾う。
 // 年ごとのアーカイブページは1回の実行の中で何度も同じページを読むことになるため、結果を使い回す
 const jpxWeekLinksCache_ = {};
 
@@ -319,22 +205,17 @@ function fetchJpxWeekLinksForYear_(yearOffset) {
     let endDate = new Date(year, parseInt(m[6], 10) - 1, parseInt(m[7], 10));
     if (endDate < startDate) endDate = new Date(year + 1, parseInt(m[6], 10) - 1, parseInt(m[7], 10)); // 年またぎ週の保険
 
-    if (endDate < JPX_MARKET_REFORM_DATE) break; // これより古い週はページの並び上これ以降出てこない
-
     const searchArea = html.substring(m.index, m.index + 3000);
     const pdfMatch = searchArea.match(/href="((?:https:\/\/www\.jpx\.co\.jp)?\/markets\/statistics-equities\/investor-type\/[^"]+(stock_1_w_|stock_val_1_)[^"]+\.pdf)"/);
-    if (!pdfMatch) continue;
+    if (!pdfMatch || pdfMatch[2] !== 'stock_1_w_') continue; // 旧形式の週は取得しない
     const path = pdfMatch[1];
     const pdfUrl = path.startsWith('http') ? path : 'https://www.jpx.co.jp' + path;
-    const isNewFormat = pdfMatch[2] === 'stock_1_w_';
     results.push({
       weekKey: m[1] + '年' + m[2] + '月第' + m[3] + '週',
       startDate: startDate,
       endDate: endDate,
-      pdfUrl: pdfUrl,
-      // 新形式はExcel版を使う(PDF版と同じフォルダに同名で拡張子だけ.xlsxで存在する)
-      xlsxUrl: isNewFormat ? pdfUrl.replace(/\.pdf$/, '.xlsx') : null,
-      isNewFormat: isNewFormat
+      // Excel版を使う(PDF版と同じフォルダに同名で拡張子だけ.xlsxで存在する)
+      xlsxUrl: pdfUrl.replace(/\.pdf$/, '.xlsx')
     });
   }
   return results;
@@ -343,11 +224,9 @@ function fetchJpxWeekLinksForYear_(yearOffset) {
 /** 指定日が含まれる週の情報を返す(見つからなければnull)。今年から遡って年ごとのアーカイブページを調べる */
 function resolveJpxWeekForDate_(targetDate) {
   if (!targetDate || isNaN(targetDate.getTime())) return null; // 無効な日付(引数なし実行など)
-  if (targetDate < JPX_MARKET_REFORM_DATE) return null;
-  const thisYear = new Date().getFullYear();
   const targetYear = targetDate.getFullYear();
-  const yearOffset = thisYear - targetYear;
-  if (yearOffset < 0 || yearOffset > JPX_ARCHIVE_MAX_YEARS_BACK) return null;
+  const yearOffset = new Date().getFullYear() - targetYear;
+  if (yearOffset < 0 || targetYear < JPX_FIRST_YEAR) return null;
 
   const weeks = getJpxWeekLinksForYear_(yearOffset);
   for (let i = 0; i < weeks.length; i++) {
@@ -542,7 +421,7 @@ function jpxDateKey_(d) {
 
 /** T/V DB シートのスパークライン(総計の推移・差引き)を描き直す。一連の書き込みの最後に1回だけ呼ぶ */
 function redrawJpxCharts_() {
-  const sheet = getNamedSheet_(getMainSpreadsheet(), JPX_STATS_SHEET_NAME);
+  const sheet = getMainSpreadsheet().getSheetByName(JPX_STATS_SHEET_NAME);
   if (!sheet) return;
   clearJpxSparklineMerges(sheet);
   const totalColValues = readJpxTotalColumn_(sheet);
@@ -559,7 +438,7 @@ function redrawJpxCharts_() {
  */
 function upsertJpxWeekToSheet_(parsedData, weekStartDate, weekEndDate) {
   const ss = getMainSpreadsheet();
-  const sheet = getNamedSheet_(ss, JPX_STATS_SHEET_NAME);
+  const sheet = ss.getSheetByName(JPX_STATS_SHEET_NAME);
   if (!sheet) { Logger.log(JPX_STATS_SHEET_NAME + ' シートが見つかりません'); return; }
 
   const targetKey = jpxDateKey_(weekStartDate);
@@ -592,11 +471,9 @@ function upsertJpxWeekToSheet_(parsedData, weekStartDate, weekEndDate) {
   // グラフ(スパークライン)の再描画は、呼び出し元で全週の書き込みが終わった最後に1回だけ行う
 }
 
-/** weekInfoを取得・解析する(新形式はExcel、旧形式はPDFを使う) */
+/** weekInfoのExcelを取得・解析する */
 function fetchAndParseJpxWeek_(weekInfo) {
-  if (weekInfo.isNewFormat) return parseJpxXlsxRows_(fetchJpxXlsxValueRows_(weekInfo.xlsxUrl));
-  const text = convertPdfUrlToText(weekInfo.pdfUrl);
-  return parseJpxPdfTextOld_(text);
+  return parseJpxXlsxRows_(fetchJpxXlsxValueRows_(weekInfo.xlsxUrl));
 }
 
 function updateJpxStatsForWeek_(weekInfo) {
@@ -622,7 +499,7 @@ function updateJpxStatsForDateRangeInput(startDateStr, endDateStr, forceRefetch)
   if (start > end) return '開始日は終了日より前の日付にしてください';
 
   const ss = getMainSpreadsheet();
-  const sheet = getNamedSheet_(ss, JPX_STATS_SHEET_NAME);
+  const sheet = ss.getSheetByName(JPX_STATS_SHEET_NAME);
   const existingWeeks = {}; // 週の開始日(yyyy-MM-dd)で判定(旧形式の年なしラベルにも対応)
   if (sheet) {
     listJpxBlocks_(sheet).forEach(b => { if (b.startDate) existingWeeks[jpxDateKey_(b.startDate)] = true; });
@@ -637,7 +514,7 @@ function updateJpxStatsForDateRangeInput(startDateStr, endDateStr, forceRefetch)
       break;
     }
     const weekInfo = resolveJpxWeekForDate_(new Date(d));
-    if (!weekInfo) continue; // 市場再編より前、または該当PDFが見つからない日
+    if (!weekInfo) continue; // 新形式より前、または該当の週が見つからない日
     if (processedWeekKeys[weekInfo.weekKey]) continue;
     processedWeekKeys[weekInfo.weekKey] = true;
 
@@ -664,12 +541,10 @@ function updateJpxStatsForDateRangeInput(startDateStr, endDateStr, forceRefetch)
  * 戻り値はJSONでやり取りできるよう日付は文字列(yyyy-MM-dd)にしてある。
  */
 function listJpxWeeksForYear(year) {
-  const thisYear = new Date().getFullYear();
-  const yearOffset = thisYear - year;
-  if (yearOffset < 0 || yearOffset > JPX_ARCHIVE_MAX_YEARS_BACK) return [];
+  const yearOffset = new Date().getFullYear() - year;
+  if (yearOffset < 0 || year < JPX_FIRST_YEAR) return [];
 
   return getJpxWeekLinksForYear_(yearOffset)
-    .filter(w => w.endDate >= JPX_MARKET_REFORM_DATE)
     .map(w => ({
       label: w.weekKey + '(' + Utilities.formatDate(w.startDate, 'Asia/Tokyo', 'MM/dd') + '〜' +
         Utilities.formatDate(w.endDate, 'Asia/Tokyo', 'MM/dd') + ')',
@@ -722,7 +597,7 @@ function updateJpxStatsForLatestWeek() {
   const expectedSunday = new Date(expectedMonday.getFullYear(), expectedMonday.getMonth(), expectedMonday.getDate() + 6);
 
   // 週の開始日は月曜とは限らない(例: 2026/9/24〜9/25)ので、その週の範囲に開始日があるかで判定する
-  const sheet = getNamedSheet_(getMainSpreadsheet(), JPX_STATS_SHEET_NAME);
+  const sheet = getMainSpreadsheet().getSheetByName(JPX_STATS_SHEET_NAME);
   if (sheet && listJpxBlocks_(sheet).some(b => b.startDate && b.startDate >= expectedMonday && b.startDate <= expectedSunday)) {
     const message = '投資部門別: 掲載済みの最新週(' + fmt(expectedMonday) + 'の週)まで取得済みです';
     Logger.log(message);
@@ -736,18 +611,3 @@ function updateJpxStatsForLatestWeek() {
   return message;
 }
 
-/**
- * 動作確認用: 指定日が含まれる週のURL・形式判定・解析結果をログ出力する(シートへの書き込みは行わない)。
- * エディタの「実行」ボタンから引数なしで直接実行すると、dateStrがundefinedのまま呼ばれてしまい
- * 必ず「該当する週が見つかりませんでした」になるので注意(関数を選んでから実行引数を渡すか、
- * 下の1行のコメントを外して固定の日付でテストすること)。
- */
-function debugJpxWeekForDate(dateStr) {
-  // dateStr = '2026-10-09'; // ← エディタから直接実行する場合はここのコメントを外して日付を指定する
-  if (!dateStr) { Logger.log('dateStrが指定されていません(引数なしで実行していませんか?)'); return; }
-  const weekInfo = resolveJpxWeekForDate_(parseDateStr_(dateStr));
-  if (!weekInfo) { Logger.log('該当する週が見つかりませんでした'); return; }
-  Logger.log('週: ' + weekInfo.weekKey + ' / 形式: ' + (weekInfo.isNewFormat ? '新形式(Excel)' : '旧形式(PDF)') +
-    ' / URL: ' + (weekInfo.isNewFormat ? weekInfo.xlsxUrl : weekInfo.pdfUrl));
-  Logger.log(JSON.stringify(fetchAndParseJpxWeek_(weekInfo), null, 2));
-}

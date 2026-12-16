@@ -159,7 +159,7 @@ function fetchStockIndustriesBulk(codes) {
  */
 function getStockIndustryLabel_(code) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const candidates = [getTargetSheet(new Date()), getNamedSheet_(ss, TEMPLATE_SHEET_NAME)].filter(s => s);
+  const candidates = [getTargetSheet(new Date()), ss.getSheetByName(TEMPLATE_SHEET_NAME)].filter(s => s);
   for (let i = 0; i < candidates.length; i++) {
     const sheet = candidates[i];
     const lastCol = sheet.getLastColumn();
@@ -179,7 +179,7 @@ function getStockIndustryLabel_(code) {
 /** テンプレート+全月シートについて、{sheet, colByCode:{コード: 列}} の一覧を作る(複数銘柄をまとめて処理する時の読み込み回数削減用) */
 function buildStockColumnMaps_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheets = ss.getSheets().filter(s => isTemplateSheetName_(s.getName()) || parseYearMonthFromSheetName(s.getName()));
+  const sheets = ss.getSheets().filter(s => s.getName() === TEMPLATE_SHEET_NAME || parseYearMonthFromSheetName(s.getName()));
   return sheets.map(sheet => {
     const colByCode = {};
     const lastCol = sheet.getLastColumn();

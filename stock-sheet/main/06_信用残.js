@@ -1065,16 +1065,3 @@ function fillMarginForCode(code, knownCol, targetSheet, startMs) {
   return code + ': 信用残を' + filled + '日分入力しました';
 }
 
-/** 動作確認用: 指定日のPDFを読み、解析にかかった時間と一部の値をログに出す(シートには書かない) */
-function debugJpxMarginForDate(dateStr) {
-  // dateStr = '2026-10-08'; // ← エディタから直接実行する場合はここのコメントを外して日付を指定する
-  if (!dateStr) { Logger.log('dateStrが指定されていません(引数なしで実行していませんか?)'); return; }
-  CacheService.getScriptCache().remove('mtall_' + dateStr.replace(/-/g, ''));
-  const t0 = Date.now();
-  const data = fetchJpxMarginForDate_(dateStr);
-  Logger.log('所要時間: ' + (Date.now() - t0) + 'ms');
-  if (!data) { Logger.log('取得できませんでした(未公表・休場日・URL変更の可能性)'); return; }
-  Logger.log('銘柄数: ' + Object.keys(data.stocks).length);
-  Logger.log('市場別: ' + JSON.stringify(data.markets));
-  Logger.log('3436: ' + JSON.stringify(data.stocks['3436']) + ' / 285A: ' + JSON.stringify(data.stocks['285A']));
-}

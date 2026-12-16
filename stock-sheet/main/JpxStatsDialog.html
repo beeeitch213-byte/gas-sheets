@@ -56,7 +56,7 @@
     var resultEl = document.getElementById('result');
 
     var thisYear = new Date().getFullYear();
-    for (var y = thisYear; y >= thisYear - 10; y--) {
+    for (var y = thisYear; y >= 2026; y--) { // 2026/9 より前の週(旧形式)は取得しない
       var opt = document.createElement('option');
       opt.value = y;
       opt.textContent = y + '年';

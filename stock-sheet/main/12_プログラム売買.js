@@ -31,8 +31,6 @@ const PROGRAM_FIRST_ROW = 5;       // データの始まり(1日2行: 買付け�
 
 const PROGRAM_BROKER_START_COL = 8; // H列
 
-const PROGRAM_DATA_COLS = 5;        // C〜G列(当限・翌限以降・合計・前日比・週間売買金額)
-
 const PROGRAM_DAY_FORMAT = 'yyyy/m/d';
 
 const PROGRAM_WEEK_FORMAT = 'yyyy/m/d"(週)"';
