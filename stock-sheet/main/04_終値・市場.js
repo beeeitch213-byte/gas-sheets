@@ -620,10 +620,8 @@ function createMonthSheet_(nextYear, nextMonth, startMs) {
     if (!template) return '「' + TEMPLATE_SHEET_NAME + '」シートが見つからないため、' + newSheetName + ' シートを作成できませんでした';
     newSheet = template.copyTo(ss);
     newSheet.setName(newSheetName);
-    // 並び: TP JP・TP US の右に、新しい月ほど左。同じ月は JP・US の順(US は 13_米国株 が JP のすぐ右に置く)
-    const anchor = getNamedSheet_(ss, US_TEMPLATE_SHEET_NAME) || template;
-    ss.setActiveSheet(newSheet);
-    ss.moveActiveSheet(anchor.getIndex() + 1);
+    // 並び: ほかのシート(プログラムなど)の右に、新しい月ほど左。同じ月は JP・US の順。タブの色は TP JP と同じ
+    placeMonthSheet_(ss, newSheet, template);
     newSheet.setFrozenRows(5);
   }
 

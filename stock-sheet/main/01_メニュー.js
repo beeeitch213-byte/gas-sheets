@@ -33,7 +33,7 @@ function addStockMenu() {
       .addItem('条件付き書式を整理(前日比・信用倍率)', 'runTidyConditionalFormatsFromMenu')
       .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
       .addItem('昔のレイアウトのシートを修理(2026/9以前)', 'runRepairOldLayoutSheetsFromMenu')
-      .addItem('シート名を新しい形式にする(DB・TP JP・JP 12/26)', 'runRenameSheetsToNewFormatFromMenu')
+      .addItem('シート名・並びを新しい形式にする(DB・TP JP・JP 12/26)', 'runRenameSheetsToNewFormatFromMenu')
       .addItem('スパークラインを全シートで再設定(#REF!復旧用)', 'runReapplyAllSparklineFormulasFromMenu')
       .addSeparator()
       .addItem('市場別売買代金レイアウトを設定', 'runSetupMarketValueLayoutFromMenu')
@@ -162,7 +162,7 @@ function runReapplyAllSparklineFormulasFromMenu() {
   }
 }
 
-/** 「データ修正 → シート名を新しい形式にする」 */
+/** 「データ修正 → シート名・並びを新しい形式にする」 */
 function runRenameSheetsToNewFormatFromMenu() {
   runLibFromMenu_(renameSheetsToNewFormat, 'シートの名前を新しい形式にしました', 'シートの名前を変えられませんでした');
 }

@@ -9,7 +9,7 @@
 // 時間主導トリガー updateUsDailyClose を毎朝7時台に動かす(米国の大引けのあと)。
 // 新しい月の最初の取引日の分を入れるときに、その月のシートをテンプレートから作る。
 // 日本株のシート(JP 12/26)とは名前が違うので、日本株の処理(過去のシート連動など)には入らない。
-// シートの並び: TP JP・TP US の右に、新しい月ほど左。同じ月は JP・US の順(US は JP のすぐ右に置く)。
+// シートの並び: ほかのシート(プログラムなど)の右に、新しい月ほど左。同じ月は JP・US の順(placeMonthSheet_)。タブの色は TP US と同じ。
 
 const US_TEMPLATE_SHEET_NAME = 'TP US';
 
@@ -145,12 +145,7 @@ function getUsMonthSheet_(ss, year, month, create) {
   if (sheet || !create) return sheet;
   const template = getUsTemplateSheet_(ss);
   sheet = template.copyTo(ss).setName(name);
-  // 同じ月の日本株のシート(JP)のすぐ右に置く。JP が無ければ TP US のすぐ右(新しい月ほど左)
-  const jp = ss.getSheetByName(jpMonthSheetName_(year, month)) || ss.getSheetByName(legacyJpMonthSheetName_(year, month));
-  try {
-    ss.setActiveSheet(sheet);
-    ss.moveActiveSheet((jp || template).getIndex() + 1);
-  } catch (e) {} // 並べ替えられなくても、シートは使える
+  placeMonthSheet_(ss, sheet, template); // 同じ月の JP のすぐ右(JP が無ければ、その月の位置)
   const days = new Date(year, month, 0).getDate();
   const labels = [];
   for (let d = 1; d <= 31; d++) {
