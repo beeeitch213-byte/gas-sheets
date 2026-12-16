@@ -165,9 +165,36 @@
         margin-top: 8px;
         display: none;
       }
+      /* 日本株・米国株の切り替え(「新規銘柄を追加」「銘柄を削除」と同じ見た目) */
+      .tabs {
+        display: flex;
+        border-bottom: 1px solid #ddd;
+        margin-bottom: 8px;
+        flex-shrink: 0;
+      }
+      .tab {
+        flex: 1;
+        padding: 7px 0;
+        margin-left: 0;
+        border: none;
+        border-bottom: 3px solid transparent;
+        background: none;
+        font-size: 13px;
+        color: #666;
+        cursor: pointer;
+      }
+      .tab.active {
+        color: #1a73e8;
+        border-bottom-color: #1a73e8;
+        font-weight: bold;
+      }
     </style>
   </head>
   <body>
+    <div class="tabs" id="tabs">
+      <button type="button" class="tab active" id="tabJp" onclick="setMarket('jp')">日本株</button>
+      <button type="button" class="tab" id="tabUs" onclick="setMarket('us')">米国株</button>
+    </div>
     <div id="layout">
       <div id="listArea">
         <div id="hint">
@@ -214,11 +241,11 @@
             </select>
           </div>
           <div class="row">
-            <button onclick="sortItems('industry')">業種順</button>
-            <button onclick="sortItems('code')">コード順</button>
+            <button id="sortIndustryBtn" onclick="sortItems('industry')">業種順</button>
+            <button id="sortCodeBtn" onclick="sortItems('code')">コード順</button>
           </div>
           <div class="note">
-            業種順は東証33業種の順(同じ業種の中はコード順)です。<br>
+            <span id="industryNote">業種順は東証33業種の順(同じ業種の中はコード順)です。<br></span>
             対象の銘柄だけが、今いる場所の中で並び替わります。対象外の銘柄は動きません
             (例: 選んだ銘柄を先頭へ移動してから「選択以外」を並べ替えると、選んだ銘柄は先頭に残ります)。
           </div>
@@ -293,13 +320,44 @@
         if (draggingEl) dragPointerY = e.clientY;
       });
 
+      // ==== 日本株・米国株の切り替え ====
+      // 日本株は当月シート(とテンプレート・DB、過去のシート)、米国株は TP US と米株の月次シートの全部を並べ替える。
+      // 切り替える前に並べ替えていた順番は覚えておき、戻ったときにその順番で出す(適用していない並べ替えも消えない)。
+      let market = 'jp'; // 'jp'(日本株) / 'us'(米国株)
+      const savedOrder = { jp: null, us: null }; // 切り替える前のリストの順番(銘柄コードの配列)
+
+      function setMarket(m) {
+        if (m === market) return;
+        if (draggingEl || document.getElementById('applyBtn').disabled) return; // ドラッグ中・適用中は切り替えない
+        savedOrder[market] = listItems().map(function(li) { return li.dataset.code; });
+        market = m;
+        document.getElementById('tabJp').classList.toggle('active', m === 'jp');
+        document.getElementById('tabUs').classList.toggle('active', m === 'us');
+        document.getElementById('searchBox').placeholder = m === 'us' ? 'ティッカー(例: NVDA)または銘柄名' : '銘柄コード(例: 7203)または銘柄名';
+        document.getElementById('searchBox').value = '';
+        searchHits = [];
+        searchIndex = 0;
+        showSearchHit();
+        // 米国株には業種が無いので、業種順は出さない(コード順=ティッカーのアルファベット順)
+        document.getElementById('sortIndustryBtn').style.display = m === 'us' ? 'none' : '';
+        document.getElementById('industryNote').style.display = m === 'us' ? 'none' : '';
+        document.getElementById('sortCodeBtn').textContent = m === 'us' ? 'ティッカー順' : 'コード順';
+        selectedCodes.clear();
+        anchorCode = null;
+        document.getElementById('sortList').innerHTML = '';
+        refreshSelection();
+        document.getElementById('statusMsg').style.display = 'none';
+        document.getElementById('hintText').textContent = '読み込み中…';
+        loadList(savedOrder[m] || [], true);
+      }
+
+      /** 今のタブの銘柄一覧を読むサーバーの関数 */
+      function listFunctionName() {
+        return market === 'us' ? 'getUsStockList' : 'getCurrentStockOrder';
+      }
+
       window.addEventListener('load', function() {
-        google.script.run
-          .withSuccessHandler(renderList)
-          .withFailureHandler(function(err) {
-            document.getElementById('hintText').textContent = '読み込みに失敗しました: ' + err.message;
-          })
-          .getCurrentStockOrder();
+        loadList([], true);
       });
 
       // ==== 選択(まとめて移動・並べ替えの対象) ====
@@ -555,13 +613,24 @@
        */
       // quiet: trueなら、銘柄の増減が無かったときは何も表示しない(ダイアログに戻ったときの自動読み直し用)
       function reloadList(quiet) {
+        loadList(listItems().map(function(li) { return li.dataset.code; }), quiet === true);
+      }
+
+      /**
+       * 今のタブの銘柄一覧を読み、base(銘柄コードの順番)の順に並べてリストを作る。base に無い銘柄は末尾に足し、
+       * 一覧から消えた銘柄は外す。最初の読み込み・タブの切り替えでは base が空か、前に開いていたときの順番。
+       */
+      function loadList(base, quiet) {
         const btn = document.getElementById('reloadBtn');
         const statusMsg = document.getElementById('statusMsg');
+        const forMarket = market;
         btn.disabled = true;
         google.script.run
           .withSuccessHandler(function(items) {
+            if (forMarket !== market) return; // 読み込み中にタブを切り替えた
             btn.disabled = false;
-            const current = Array.from(document.querySelectorAll('#sortList li')).map(function(li) { return li.dataset.code; });
+            document.getElementById('hintText').textContent = 'ドラッグして順番を並び替えてください';
+            const current = base;
             const byCode = {};
             items.forEach(function(item) { byCode[item.code] = item; });
             const kept = current.filter(function(code) { return byCode[code]; }).map(function(code) { return byCode[code]; });
@@ -574,6 +643,10 @@
             searchHits = findStocks(document.getElementById('searchBox').value);
             searchIndex = 0;
             if (searchHits.length > 0) showSearchHit();
+            if (current.length === 0) {
+              if (items.length === 0) document.getElementById('hintText').textContent = market === 'us' ? '米国株が登録されていません' : '当月シートに銘柄がありません';
+              return; // 最初の読み込み(並べ替える前の順番そのまま)は何も表示しない
+            }
             if (quiet === true && added.length === 0 && removedCount === 0) return;
             statusMsg.style.display = 'block';
             statusMsg.style.color = '#333';
@@ -583,13 +656,18 @@
               (added.length === 0 && removedCount === 0 ? '(変更なし)' : '');
           })
           .withFailureHandler(function(err) {
+            if (forMarket !== market) return;
             btn.disabled = false;
+            if (!document.querySelector('#sortList li')) {
+              document.getElementById('hintText').textContent = '読み込みに失敗しました: ' + err.message;
+              return;
+            }
             if (quiet === true) return;
             statusMsg.style.display = 'block';
             statusMsg.style.color = '#d32f2f';
             statusMsg.textContent = '読み込みに失敗しました: ' + err.message;
           })
-          .getCurrentStockOrder();
+          [listFunctionName()]();
       }
 
       // サイドバーの銘柄追加から並び替えダイアログに戻ってきた(クリックした)ときに、銘柄一覧を自動で読み直す。
@@ -597,7 +675,7 @@
       const AUTO_RELOAD_INTERVAL_MS = 3000;
       let lastAutoReload = 0;
       window.addEventListener('focus', function() {
-        if (draggingEl || document.getElementById('applyBtn').disabled || document.getElementById('reloadBtn').disabled) return;
+        if (draggingEl || document.getElementById('applyBtn').disabled || document.getElementById('reloadBtn').disabled) return; // 読み込み中(タブの切り替え直後も)
         if (!document.querySelector('#sortList li')) return; // 初回の読み込み前
         if (Date.now() - lastAutoReload < AUTO_RELOAD_INTERVAL_MS) return;
         lastAutoReload = Date.now();
@@ -612,7 +690,9 @@
 
         const statusMsg = document.getElementById('statusMsg');
         const applyBtn = document.getElementById('applyBtn');
+        if (orderedCodes.length === 0) return;
         applyBtn.disabled = true;
+        setTabsDisabled(true); // 適用中はタブを切り替えない
         statusMsg.style.display = 'block';
         statusMsg.style.color = '#333';
         statusMsg.textContent = '適用中...';
@@ -622,13 +702,20 @@
             statusMsg.style.color = '#34a853';
             statusMsg.textContent = message;
             applyBtn.disabled = false;
+            setTabsDisabled(false);
           })
           .withFailureHandler(function(err) {
             statusMsg.style.color = '#d32f2f';
             statusMsg.textContent = 'エラー: ' + err.message;
             applyBtn.disabled = false;
+            setTabsDisabled(false);
           })
-          .reorderBothSheets(orderedCodes);
+          [market === 'us' ? 'reorderUsStocks' : 'reorderBothSheets'](orderedCodes);
+      }
+
+      function setTabsDisabled(disabled) {
+        document.getElementById('tabJp').disabled = disabled;
+        document.getElementById('tabUs').disabled = disabled;
       }
     </script>
   </body>
