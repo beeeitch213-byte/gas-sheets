@@ -605,18 +605,18 @@ function createNextMonthSheetIfNeeded(currentYear, currentMonth, startMs) {
 }
 
 /**
- * 指定した年月の月次シート(例: 11月26年)をテンプレートから作り、日付・曜日を入れて休場日をグレーで塗る。結果のメッセージを返す。
+ * 指定した年月の月次シート(例: JP 11/26)をテンプレートから作り、日付・曜日を入れて休場日をグレーで塗る。結果のメッセージを返す。
  * 中断しても安全に再開できる作り(シートが既にあれば作り直さず、未入力の日だけ続きから埋める)。
  */
 function createMonthSheet_(nextYear, nextMonth, startMs) {
   const newSheetName = jpMonthSheetName_(nextYear, nextMonth);
 
   const ss = getMainSpreadsheet();
-  let newSheet = ss.getSheetByName(newSheetName) || ss.getSheetByName(legacyJpMonthSheetName_(nextYear, nextMonth));
+  let newSheet = ss.getSheetByName(newSheetName);
   const daysInMonth = getDaysInMonth(nextYear, nextMonth);
 
   if (!newSheet) {
-    const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
+    const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
     if (!template) return '「' + TEMPLATE_SHEET_NAME + '」シートが見つからないため、' + newSheetName + ' シートを作成できませんでした';
     newSheet = template.copyTo(ss);
     newSheet.setName(newSheetName);

@@ -3,7 +3,7 @@ const BACKFILL_PROGRESS_KEY = 'DB_BACKFILL_DONE_CODES';
 
 function getOrCreateDatabaseSheet() {
   const ss = getMainSpreadsheet();
-  let dbSheet = getNamedSheet_(ss, DB_SHEET_NAME);
+  let dbSheet = ss.getSheetByName(DB_SHEET_NAME);
   if (!dbSheet) {
     dbSheet = ss.insertSheet(DB_SHEET_NAME);
     dbSheet.getRange(1, 1).setValue('日付');
@@ -173,64 +173,8 @@ function backfillDatabaseForCode(code, prefetched) {
   return true;
 }
 
-function initializeDatabaseForAllStocks() {
-  const startMs = Date.now();
-  const sheet = getTargetSheet(new Date());
-  if (!sheet) return '当月シートが見つかりません';
-  const codeRow = sheet.getRange(2, 1, 1, sheet.getLastColumn()).getValues()[0];
-
-  const props = PropertiesService.getScriptProperties();
-  const doneCodes = new Set(JSON.parse(props.getProperty(BACKFILL_PROGRESS_KEY) || '[]'));
-
-  // プライム/スタンダード/グロースの売買代金ブロックは実在の銘柄ではなく、DBには日次更新で蓄積されるため対象外
-  const targetCodes = [];
-  for (let col = STOCK_START_COL; col <= sheet.getLastColumn(); col += STOCK_COL_WIDTH) {
-    const code = codeRow[col - 1];
-    if (code) targetCodes.push(String(code));
-  }
-
-  const failedCodes = [];
-  let timedOut = false;
-  for (const code of targetCodes) {
-    if (doneCodes.has(code)) continue;
-    if (Date.now() - startMs > RUN_TIME_LIMIT_MS) { timedOut = true; break; }
-
-    const success = backfillDatabaseForCode(code);
-    if (success) {
-      doneCodes.add(code);
-      props.setProperty(BACKFILL_PROGRESS_KEY, JSON.stringify(Array.from(doneCodes)));
-    } else {
-      failedCodes.push(code);
-    }
-    Utilities.sleep(300);
-  }
-
-  const doneCount = targetCodes.filter(c => doneCodes.has(c)).length;
-  let msg;
-  if (timedOut) {
-    msg = 'データベース初期構築: 実行時間の上限に近づいたため途中で停止しました(完了 ' + doneCount + '/' + targetCodes.length + '銘柄)。もう一度実行すると続きから進みます。';
-  } else if (failedCodes.length > 0) {
-    // 失敗分だけ再試行できるよう、完了済みの記録は残す
-    msg = 'データベース初期構築: ' + doneCount + '/' + targetCodes.length + '銘柄が完了。取得に失敗した銘柄(再実行で再試行されます): ' + failedCodes.join(', ');
-  } else {
-    props.deleteProperty(BACKFILL_PROGRESS_KEY);
-    msg = '全銘柄のデータベース初期構築が完了しました(' + targetCodes.length + '銘柄)';
-  }
-  Logger.log(msg);
-  return msg;
-}
-
-/**
- * DBの指定列を直接参照する終値スパークライン数式を組み立てる
- */
-/** 数式に書くデータベースシートの名前(名前を変える前なら前の名前) */
-function dbSheetNameForFormula_() {
-  const sheet = getNamedSheet_(getMainSpreadsheet(), DB_SHEET_NAME);
-  return sheet ? sheet.getName() : DB_SHEET_NAME;
-}
-
 function buildSparklineFormula(dbColLetter) {
-  const dbRef = "'" + dbSheetNameForFormula_() + "'";
+  const dbRef = "'" + DB_SHEET_NAME + "'";
   return '=SPARKLINE(FILTER(' + dbRef + '!$' + dbColLetter + '$2:$' + dbColLetter
     + ', ' + dbRef + '!$A$2:$A>=EDATE(TODAY(),-' + CHART_DISPLAY_MONTHS + ')), '
     + '{"charttype","line";"color","#4285f4";"empty","ignore"})';
@@ -241,7 +185,7 @@ function buildSparklineFormula(dbColLetter) {
  * SPARKLINE は点が2つ以上ないと #N/A になる(月の最初の営業日は1日分しかない)ので、数値が2つそろうまでは空欄にする。
  */
 function buildMarketValueSparklineFormula(dbColLetter, year, month) {
-  const dbRef = "'" + dbSheetNameForFormula_() + "'";
+  const dbRef = "'" + DB_SHEET_NAME + "'";
   const filter = 'FILTER(' + dbRef + '!$' + dbColLetter + '$2:$' + dbColLetter
     + ', ' + dbRef + '!$A$2:$A>=DATE(' + year + ',' + month + ',1), ' + dbRef + '!$A$2:$A<EDATE(DATE(' + year + ',' + month + ',1),1))';
   return '=LET(d, ' + filter + ', IF(IFERROR(COUNT(d), 0) < 2, "", '
@@ -263,7 +207,7 @@ function setMarketValueSparklines_(sheet, year, month) {
  */
 function reapplySparklineFormulas(sheet) {
   if (!sheet) return 'シートが見つかりません';
-  if (!isCurrentLayoutSheet_(sheet)) return sheet.getName() + ': 昔のレイアウトのためスキップ'; // 列の位置が違う(repairOldLayoutSheets で直す)
+  if (!isCurrentLayoutSheet_(sheet)) return sheet.getName() + ': 昔のレイアウトのためスキップ'; // 列の位置が違う(昔のレイアウトは 11_過去シート連動 の関数で扱う)
   const lastCol = sheet.getLastColumn();
   if (lastCol < 3) return sheet.getName() + ': スキップ';
 
@@ -305,19 +249,6 @@ function reapplySparklineFormulas(sheet) {
   return sheet.getName() + ': ' + count + '銘柄のスパークラインを再設定';
 }
 
-/**
- * データベースシートを削除→再構築した直後など、テンプレート・全月シートのスパークラインが
- * #REF!になってしまった場合の復旧用。テンプレート+月名のシート全てに再設定する。
- * (削除されたシートへの参照は、同名のシートを新規作成しても自動では直らないため、
- *  数式そのものを書き直す必要がある)
- */
-function reapplyAllSparklineFormulas() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const targets = ss.getSheets().filter(s => isTemplateSheetName_(s.getName()) || parseYearMonthFromSheetName(s.getName()));
-  const messages = targets.map(s => reapplySparklineFormulas(s));
-  return messages.join('\n');
-}
-
 // ==== 書式保守 ====
 function reapplyFormatFromTemplateToSheet(sheet, templateSheet) {
   const rawLastCol = sheet.getLastColumn(), codeRow = sheet.getRange(2, 1, 1, rawLastCol).getValues()[0];
@@ -349,7 +280,7 @@ function reapplyFormatFromTemplateToSheet(sheet, templateSheet) {
 }
 
 function reapplyAllFormatsFromTemplate() {
-  const ss = getMainSpreadsheet(), template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME), currentSheet = getTargetSheet(new Date());
+  const ss = getMainSpreadsheet(), template = ss.getSheetByName(TEMPLATE_SHEET_NAME), currentSheet = getTargetSheet(new Date());
   if (!template) return 'テンプレートシートが見つかりません';
   if (currentSheet) reapplyFormatFromTemplateToSheet(currentSheet, template);
   return 'テンプレートの基準行(6行目・39行目)の書式を、当月シートの市場ブロック・全銘柄に再適用しました';

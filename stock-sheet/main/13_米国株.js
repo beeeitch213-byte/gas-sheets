@@ -128,7 +128,7 @@ function readUsStockBlocks_(sheet) {
 function getUsTemplateSheet_(ss) {
   let sheet = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
   if (sheet) return sheet;
-  const jpTemplate = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
+  const jpTemplate = ss.getSheetByName(TEMPLATE_SHEET_NAME);
   sheet = ss.insertSheet(US_TEMPLATE_SHEET_NAME, jpTemplate ? jpTemplate.getIndex() : ss.getSheets().length);
   sheet.getRange(2, 1, 4, 2).setValues([['銘柄コード', ''], ['銘柄名', ''], ['', ''], ['日付', '曜日']]).setFontWeight('bold');
   sheet.getRange(1, 1).setValue('米国株(終値はドル、売買代金は百万ドル。行は米国の取引日)');
@@ -326,21 +326,15 @@ function updateUsDailyClose() {
 
 /** StockInputDialog・DeleteStockDialog(米国株のタブ)から: 登録済みの米国株 [{code, name}] */
 function getUsStockList() {
-  const template = getNamedSheet_(getMainSpreadsheet(), US_TEMPLATE_SHEET_NAME);
+  const template = getMainSpreadsheet().getSheetByName(US_TEMPLATE_SHEET_NAME);
   return template ? readUsStockBlocks_(template).map(b => ({ code: b.code, name: b.name })) : [];
 }
 
-/** StockInputDialog(米国株のタブ)から: 追加して {code, name, message} を返す */
+/**
+ * StockInputDialog(米国株のタブ)から: ティッカーを確かめて、TP US と米株の月次シートの全部に足し、
+ * 今月(と前の月のシートがあればその月)の分を埋める。{code, name, message} を返す
+ */
 function addUsStockFromDialog(ticker) {
-  return addUsStockCore_(ticker);
-}
-
-/** ティッカーを確かめて、TP US と米株の月次シートの全部に足し、今月(と前の月のシートがあればその月)の分を埋める */
-function addUsStock(ticker) {
-  return addUsStockCore_(ticker).message;
-}
-
-function addUsStockCore_(ticker) {
   const code = usNormalizeTicker_(ticker);
   if (!/^[A-Z][A-Z0-9-]{0,9}$/.test(code)) throw new Error('ティッカーの形が正しくありません: ' + ticker);
   const chart = usParseChart_(UrlFetchApp.fetch(usChartUrl_(code, '3mo'), { muteHttpExceptions: true }));

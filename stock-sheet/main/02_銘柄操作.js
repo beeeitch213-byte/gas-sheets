@@ -1,11 +1,3 @@
-/**
- * セルから直接呼び出す用:指定銘柄の終値を取得(fetchCloseを利用)
- */
-function JQCLOSE(code) {
-  const result = fetchClose(code);
-  return result === null ? 'データなし' : result.price;
-}
-
 function checkStockCodeExists(code) {
   const sheet = getTargetSheet(new Date());
   if (!sheet) return { exists: false };
@@ -80,7 +72,7 @@ const STOCK_COLOR_RULE_COUNT = 7; // buildStockColorRules_ が作るルールの
  * 結果のメッセージを返す。
  */
 function rebuildStockColorRules_(sheet, onlyIfNeeded) {
-  if (!isCurrentLayoutSheet_(sheet)) return sheet.getName() + ': 昔のレイアウトのためスキップ'; // 列の位置が違う(repairOldLayoutSheets で直す)
+  if (!isCurrentLayoutSheet_(sheet)) return sheet.getName() + ': 昔のレイアウトのためスキップ'; // 列の位置が違う(昔のレイアウトは 11_過去シート連動 の関数で扱う)
   const cols = getStockColorCols_(sheet);
   const existing = sheet.getConditionalFormatRules();
   const managed = existing.filter(r => isStockColorRule_(r, cols));
@@ -216,53 +208,6 @@ function fillMissingMarginForCode(code, knownCol, targetSheet, startMs) {
 }
 
 /**
- * プライム/スタンダード/グロースの市場ブロック(C:E・F:H・I:K)の見出し・結合・スパークライン・条件付き書式を設定する。
- * テンプレートと当月シートの両方に対して実行する。何度実行しても安全(初回設定・崩れた場合の復旧の両方に使える)。
- */
-function setupMarketValueLayout() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
-  const currentSheet = getTargetSheet(new Date());
-  const dbSheet = getOrCreateDatabaseSheet();
-  const currentParsedMonth = currentSheet ? parseYearMonthFromSheetName(currentSheet.getName()) : null;
-  const results = [];
-
-  [template, currentSheet].filter(s => s).forEach(sheet => {
-    const parsedMonth = parseYearMonthFromSheetName(sheet.getName()) || currentParsedMonth;
-
-    MARKET_VALUE_ITEMS.forEach(item => {
-      const codeCell = sheet.getRange(2, item.col, 1, MARKET_VALUE_COL_WIDTH);
-      if (codeCell.isPartOfMerge()) codeCell.breakApart();
-      codeCell.merge().setValue(item.code);
-
-      const nameCell = sheet.getRange(3, item.col, 1, MARKET_VALUE_COL_WIDTH);
-      if (nameCell.isPartOfMerge()) nameCell.breakApart();
-      nameCell.merge().setValue(item.name);
-
-      const chartCell = sheet.getRange(4, item.col, 1, MARKET_VALUE_COL_WIDTH);
-      if (chartCell.isPartOfMerge()) chartCell.breakApart();
-      chartCell.merge();
-      if (parsedMonth) {
-        const dbCol = getOrCreateDatabaseColumn(dbSheet, item.code);
-        chartCell.setFormula(buildMarketValueSparklineFormula(columnToLetter(dbCol), parsedMonth.year, parsedMonth.month));
-      }
-
-      sheet.getRange(5, item.col, 1, MARKET_VALUE_COL_WIDTH).setValues([['出来高', '売買代金', '前日比']]);
-      if (sheet.getMaxRows() >= MARGIN_HEADER_ROW) {
-        sheet.getRange(MARGIN_HEADER_ROW, item.col, 1, MARKET_VALUE_COL_WIDTH).setValues([['売残', '買残', '信倍率']]);
-      }
-
-    });
-
-    results.push(sheet.getName() + ': 設定しました');
-  });
-
-  // 条件付き書式(前日比・信用倍率の色)は、旧レイアウトのルールが残らないよう全体を作り直す
-  try { reapplyColorSettingsToAllSheets(); } catch (e) {}
-  return 'プライム/スタンダード/グロースのレイアウトを設定しました(' + results.join(' / ') + ')';
-}
-
-/**
  * 銘柄追加はサイドバーで開く(ダイアログは同時に1つしか開けないため。サイドバーなら、並び替えのダイアログと同時に使える)。
  * 追加した銘柄をそのまま並べ替えられるよう、並び替えのダイアログもセットで開く。
  */
@@ -332,7 +277,7 @@ function prefetchNewStockData_(code) {
 
 function addNewStock(code, name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
+  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
   const currentSheet = getTargetSheet(new Date());
   const templateIsActive = template && ss.getActiveSheet().getName() === template.getName();
   // 業種と3年分の日次終値は最初に1回だけ(同時に)取得し、テンプレート・当月シート・データベースで使い回す
@@ -383,7 +328,7 @@ function addStockColumnToSheet(sheet, code, name, industry, options) {
   }
   sheet.insertColumnsBefore(newCol, STOCK_COL_WIDTH);
 
-  const templateSheet = getNamedSheet_(SpreadsheetApp.getActiveSpreadsheet(), TEMPLATE_SHEET_NAME);
+  const templateSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TEMPLATE_SHEET_NAME);
   if (templateSheet) {
     // 書式コピー元: テンプレートの実際の銘柄列(STOCK_START_COLの1銘柄分)をそのまま使う
     //   2〜5行目(コード/業種/銘柄名/スパークライン/見出し)の4行 ← 値・結合は直後に明示的に再設定するが、
@@ -441,7 +386,7 @@ function deleteStockColumnFromSheet(sheet, code) {
 }
 
 function deleteStockColumnFromDatabase(code) {
-  const dbSheet = getNamedSheet_(SpreadsheetApp.getActiveSpreadsheet(), DB_SHEET_NAME);
+  const dbSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DB_SHEET_NAME);
   if (!dbSheet) return false;
   const lastCol = dbSheet.getLastColumn();
   if (lastCol < 2) return false;
@@ -458,7 +403,7 @@ function deleteStockColumnFromDatabase(code) {
 
 function deleteStock(code) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
+  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
   const currentSheet = getTargetSheet(new Date());
 
   const results = [];
@@ -642,8 +587,8 @@ function reorderBothSheets(orderedCodes) {
 function reorderBothSheetsUnlocked_(orderedCodes) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const currentSheet = getTargetSheet(new Date());
-  const template = getNamedSheet_(ss, TEMPLATE_SHEET_NAME);
-  const dbSheet = getNamedSheet_(ss, DB_SHEET_NAME);
+  const template = ss.getSheetByName(TEMPLATE_SHEET_NAME);
+  const dbSheet = ss.getSheetByName(DB_SHEET_NAME);
 
   const messages = [];
   const allPayloads = [];
@@ -697,7 +642,7 @@ function getCurrentStockOrder() {
 /** 「色の設定」の保存・「条件付き書式を整理」: テンプレートと当月シートの前日比・信用倍率のルールを、まとめた形に作り直す */
 function reapplyColorSettingsToAllSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheets = [getNamedSheet_(ss, TEMPLATE_SHEET_NAME), getTargetSheet(new Date())].filter(s => s);
+  const sheets = [ss.getSheetByName(TEMPLATE_SHEET_NAME), getTargetSheet(new Date())].filter(s => s);
   return sheets.map(sheet => rebuildStockColorRules_(sheet, false)).join(' / ');
 }
 
