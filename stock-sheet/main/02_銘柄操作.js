@@ -171,7 +171,7 @@ function fillMissingClosesForCode(code, prefetched, knownCol, targetSheet) {
       const dayData = dataMap[dateStr];
       if (!dayData) continue;
       price = newValues[rowIndex][0] = dayData.close;
-      if (dayData.volume !== null && existingValues[rowIndex][2] === '') {
+      if (dayData.volume !== null && existingValues[rowIndex][2] === '' && !isIndexCode_(code)) { // 指数の売買代金は空欄
         const splitFactor = computeSplitCorrectionFactor_(dateStr, splits);
         newValues[rowIndex][2] = roundTradingValueToOkuUnit_(dayData.close, dayData.volume, splitFactor);
       }
@@ -259,6 +259,8 @@ function prefetchNewStockData_(code) {
   const today = new Date();
   const startDate = new Date(today);
   startDate.setFullYear(startDate.getFullYear() - DB_BACKFILL_YEARS);
+  // 指数(日経平均)は業種のページが無いので、終値だけ取る
+  if (isIndexCode_(code)) return { industry: INDEX_INDUSTRY_LABEL, history: fetchHistoricalCloses(code, startDate, today) };
   const headers = { 'User-Agent': 'Mozilla/5.0' };
   let responses = [];
   try {

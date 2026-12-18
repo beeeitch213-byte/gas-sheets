@@ -479,6 +479,7 @@ function ensureOldLayoutMarginWeeks_(sheet, blocks) {
  * 取れなければ null(ページが開けない・表が見つからない)。信用取引の無い銘柄・上場前は {} になる。
  */
 function fetchWeeklyMarginHistory_(code, oldestKey) {
+  if (isIndexCode_(code)) return {}; // 指数(日経平均)は信用残が無い
   const result = {};
   for (let page = 1; page <= WEEKLY_MARGIN_MAX_PAGES; page++) {
     const url = WEEKLY_MARGIN_URL_PREFIX + encodeURIComponent(code) + '.T/history?styl=margin&page=' + page;

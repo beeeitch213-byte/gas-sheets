@@ -887,7 +887,7 @@ function updateMarginForSpecificDate(targetDate, onlyCode) {
   blocks.forEach(b => {
     const pair = b.market ? data.markets[b.market] : data.stocks[b.code];
     if (!pair) {
-      notFound.push(b.market || b.code);
+      if (!isIndexCode_(b.code)) notFound.push(b.market || b.code); // 指数(日経平均)は信用残が無いので、毎日ログに出さない
       // 一覧にない銘柄(信用取引の対象外など)は「-」を入れて入力済み扱いにする(毎日取り直さないように)。
       // 市場の小計が読めなかった場合は空欄のままにし、次回の更新で取り直す。
       if (b.code) for (let k = 0; k < 3; k++) rowValues[b.col - 1 + k] = '-';
@@ -1031,13 +1031,15 @@ function fillMarginForCode(code, knownCol, targetSheet, startMs) {
   }
 
   // 解析結果がキャッシュに無い日のPDFは、まとめて並列にダウンロードしておく
-  const prefetched = prefetchJpxMarginPdfs_(targets.map(t => t.dateStr));
+  // 指数(日経平均)は信用残が無いので、PDF を読まずに「-」を入れる
+  const isIndex = isIndexCode_(code);
+  const prefetched = isIndex ? {} : prefetchJpxMarginPdfs_(targets.map(t => t.dateStr));
 
   let filled = 0, timedOut = false;
   for (const t of targets) {
     if (Date.now() - startMs > RUN_TIME_LIMIT_MS) { timedOut = true; break; }
     fillDayLabels(t.index, t.date);
-    const data = fetchJpxMarginForDate_(t.dateStr, prefetched[t.dateStr]);
+    const data = isIndex ? { stocks: {} } : fetchJpxMarginForDate_(t.dateStr, prefetched[t.dateStr]);
     if (!data) continue; // 未公表(申込日の翌営業日に公表される)
     const pair = data.stocks[String(code)];
     if (!pair) {

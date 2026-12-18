@@ -150,7 +150,7 @@ function parseChartClose(text) {
 function fetchClose(code) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + code + '.T?range=5d&events=split';
+      const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + yahooSymbolOf_(code) + '?range=5d&events=split';
       const options = { method: 'get', muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } };
       const response = UrlFetchApp.fetch(url, options);
       if (response.getResponseCode() === 200) {
@@ -194,7 +194,7 @@ function fetchAllInBatches_(requests, extra) {
 function fetchClosesBulk(codes, startMs, extra) {
   const results = {};
   const responses = fetchAllInBatches_(codes.map(code => ({
-    url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + code + '.T?range=5d&events=split',
+    url: 'https://query1.finance.yahoo.com/v8/finance/chart/' + yahooSymbolOf_(code) + '?range=5d&events=split',
     method: 'get', muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' }
   })), extra);
   codes.forEach((code, k) => {
@@ -278,7 +278,7 @@ function fetchHistoricalCloses(code, startDate, endDate) {
     try {
       const period1 = Math.floor(startDate.getTime() / 1000);
       const period2 = Math.floor(endDate.getTime() / 1000) + 86400;
-      const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + code + '.T?period1=' + period1 + '&period2=' + period2 + '&interval=1d&events=split';
+      const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + yahooSymbolOf_(code) + '?period1=' + period1 + '&period2=' + period2 + '&interval=1d&events=split';
       const response = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });
       if (response.getResponseCode() !== 200) continue;
       const json = JSON.parse(response.getContentText());
@@ -382,7 +382,7 @@ function updateDailyClose() {
     const prevClose = prevCloseMap[s.code];
     // prevCloseが取れない場合も前日比セルは明示的に空欄にする(古い値が残って誤表示される事故を防ぐ)
     rowValues[col] = (typeof prevClose === 'number' && prevClose !== 0) ? (result.price / prevClose - 1) : '';
-    if (result.volume !== null) {
+    if (result.volume !== null && !isIndexCode_(s.code)) { // 指数の売買代金は空欄
       rowValues[col + 1] = roundTradingValueToOkuUnit_(result.price, result.volume); // 売買代金(終値×出来高)を10億円単位で表示
     }
     priceMap[s.code] = result.price;
@@ -434,7 +434,7 @@ function updateMarketTradingValues() {
 function fetchHistoricalChart(code, startDate, endDate) {
   const period1 = Math.floor(startDate.getTime() / 1000);
   const period2 = Math.floor(endDate.getTime() / 1000) + 86400;
-  return 'https://query1.finance.yahoo.com/v8/finance/chart/' + code + '.T?period1=' + period1 + '&period2=' + period2 + '&interval=1d&events=split';
+  return 'https://query1.finance.yahoo.com/v8/finance/chart/' + yahooSymbolOf_(code) + '?period1=' + period1 + '&period2=' + period2 + '&interval=1d&events=split';
 }
 
 function parseHistoricalChart(text) {
@@ -544,7 +544,7 @@ function updateCloseForSpecificDate(targetDate) {
     const prevClose = prevCloseMap[s.code];
     // prevCloseが取れない場合も前日比セルは明示的に空欄にする(古い値が残って誤表示される事故を防ぐ)
     rowValues[col] = (typeof prevClose === 'number' && prevClose !== 0) ? (dayData.close / prevClose - 1) : '';
-    if (dayData.volume !== null) {
+    if (dayData.volume !== null && !isIndexCode_(s.code)) { // 指数の売買代金は空欄
       const splitFactor = computeSplitCorrectionFactor_(targetDateStr, chart.splits);
       rowValues[col + 1] = roundTradingValueToOkuUnit_(dayData.close, dayData.volume, splitFactor);
     }

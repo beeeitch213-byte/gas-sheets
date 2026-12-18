@@ -94,6 +94,7 @@ function parseIndustryFromHtml_(code, html) {
  * 取得できない場合やページ構造が想定と異なる場合はnullを返す(呼び出し側で手動入力にフォールバックする)。
  */
 function fetchStockIndustry(code) {
+  if (isIndexCode_(code)) return INDEX_INDUSTRY_LABEL; // 指数(日経平均)は業種のページが無い
   try {
     const baseUrl = 'https://finance.yahoo.co.jp/quote/' + code + '.T';
     const response = UrlFetchApp.fetch(baseUrl, { muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });
@@ -138,9 +139,11 @@ function fetchIndustryPageBatch_(codes, urlSuffix) {
 }
 
 function fetchStockIndustriesBulk(codes) {
-  const results = fetchIndustryPageBatch_(codes, '');
+  const stockCodes = codes.filter(code => !isIndexCode_(code)); // 指数(日経平均)は業種のページが無いので、取りに行かない
+  const results = fetchIndustryPageBatch_(stockCodes, '');
+  codes.forEach(code => { if (isIndexCode_(code)) results[code] = INDEX_INDUSTRY_LABEL; });
 
-  const stillMissing = codes.filter(code => !results[code]);
+  const stillMissing = stockCodes.filter(code => !results[code]);
   if (stillMissing.length > 0) {
     Utilities.sleep(300);
     const profileResults = fetchIndustryPageBatch_(stillMissing, '/profile');
