@@ -164,7 +164,40 @@ function sqDateOf_(year, month, isClosed) {
   return d;
 }
 
-/** その日より前の営業日 */
+/**
+ * 米国の SQ(月次オプションの満期): 米国の第3金曜日。NYSE が休場なら前の営業日。
+ * 第3金曜(15〜21日)に重なりうる米国の休場日は、聖金曜日(イースターの2日前)と
+ * ジューンティーンス(6/19。土曜なら前の金曜 6/18 に振替)だけ。その前の木曜は休場にならない
+ */
+function usSqDateOf_(year, month) {
+  const first = new Date(year, month - 1, 1);
+  const d = new Date(year, month - 1, 1 + (5 - first.getDay() + 7) % 7 + 14);
+  const easter = easterDateOf_(year);
+  const goodFriday = new Date(year, easter.getMonth(), easter.getDate() - 2);
+  const juneteenth = new Date(year, 5, 19);
+  if (juneteenth.getDay() === 6) juneteenth.setDate(18);
+  if (kessanDateKey_(d) === kessanDateKey_(goodFriday) || kessanDateKey_(d) === kessanDateKey_(juneteenth)) d.setDate(d.getDate() - 1);
+  return d;
+}
+
+/** イースター(復活祭)の日付(グレゴリオ暦。Meeus/Jones/Butcher の方法) */
+function easterDateOf_(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+/**
+ * 米国の SQ の清算の値段が決まる時刻(米国の寄り付き 9:30)の日本時間。
+ * 夏時間は3月第2日曜〜11月第1日曜なので、第3金曜は3〜10月が夏時間(22:30)、11〜2月が標準時間(23:30)
+ */
+function usSqTimeJst_(month) {
+  return month >= 3 && month <= 10 ? '22:30' : '23:30';
+}
+
 /**
  * ISM製造業景況指数の公表日の目安: 米国の第1営業日(米国時間 10:00)。1月だけは第2営業日(2023〜2026年の実績)。
  * 公式の予定表(ismworld.org)はロボット対策で読めないので計算する。月の初めにかかる米国の祝日は、
@@ -179,6 +212,8 @@ function ismReleaseDateOf_(year, month) {
   if (month === 1) do d.setDate(d.getDate() + 1); while (closed(d));
   return d;
 }
+
+/** その日より前の営業日 */
 function prevOpenDay_(date, isClosed) {
   const d = new Date(date.getTime());
   do d.setDate(d.getDate() - 1); while (isClosed(d));
@@ -246,6 +281,13 @@ function buildMonthModel_(p) {
   macroNotes.push({ key: kessanDateKey_(ismDay), text: 'ISM製造業 ' + shortDate_(kessanDateKey_(ismDay)) + MACRO_EVENT_NOTES['ISM製造業'] });
   const lastOpenDay = prevOpenDay_(new Date(p.year, p.month, 1), p.isClosed);
   addMark(prevOpenDay_(prevOpenDay_(lastOpenDay, p.isClosed), p.isClosed), '権利付最終', 'market');
+  // 米国の SQ(第3金曜。3・6・9・12月は先物・オプションが同時に満期)。清算の値段は米国の寄り付きで決まる(日本の金曜の夜)
+  const usSqDay = usSqDateOf_(p.year, p.month);
+  const usSqLabel = [3, 6, 9, 12].indexOf(p.month) !== -1 ? '米MSQ' : '米SQ';
+  addMark(usSqDay, usSqLabel, 'market', usSqTimeJst_(p.month));
+  const usSqNote = [{ t: usSqLabel + ': ', bold: true, color: C.sq },
+    { t: shortDate_(kessanDateKey_(usSqDay)) + ' ' + usSqTimeJst_(p.month) + '(日本時間)に米国の寄り付きで清算の値段が決まる' +
+      (usSqLabel === '米MSQ' ? '。株価指数の先物・オプションと個別株オプションが同時に満期で、S&P500 の定期の入れ替えの実施日(大引け)とも重なる' : '') }];
 
   let macroNoteRuns = null;
   if (macroNotes.length > 0) {
@@ -329,6 +371,7 @@ function buildMonthModel_(p) {
 
   // 注意書き(その月に関係するものだけ)
   const notes = indexNotes.slice();
+  notes.push(usSqNote);
   if (overseas.length > 0) {
     notes.push([{ t: '海外決算(青): ', bold: true, color: C.overseas },
       { t: '時刻は日本時間。「(予定)」は会社がまだ日付を出していない TradingView の予想、「頃」は前回の発表時刻からの目安' }]);
