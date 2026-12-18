@@ -12,7 +12,8 @@ function testYahooMarginInterval2s() { testYahooMarginInterval_(2000); }
 /** 当月シートの銘柄の「信用残時系列」1ページ目を、intervalMs ずつあけて TEST_MARGIN_REQUESTS 回読み、結果を1行でログに出す */
 function testYahooMarginInterval_(intervalMs) {
   const label = '間隔' + (intervalMs / 1000) + '秒';
-  if (PropertiesService.getScriptProperties().getProperty(PAST_SYNC_STATE_KEY)) {
+  const syncState = readPastSyncState_(); // 終わったあとも running: false で残っている
+  if (syncState && syncState.running) {
     Logger.log(label + ': 過去のシートの処理が動いているので、テストしませんでした(終わってから実行してね)');
     return;
   }
