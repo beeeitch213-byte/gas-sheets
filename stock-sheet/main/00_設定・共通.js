@@ -81,26 +81,6 @@ function placeMonthSheet_(ss, sheet, template) {
   } catch (e) {} // 並べ替えられなくても、シートは使える
 }
 
-/**
- * シートを決まった並びに直す(何度実行しても同じ結果になる)。
- *  並び: DB → T/V DB → TP JP → TP US → ほかのシート(空売り集計・プログラムなど。今の順のまま)→ 月次シート(新しい月ほど左、同じ月は JP・US の順)
- */
-function reorderSheets() {
-  const ss = getMainSpreadsheet();
-  const sheets = ss.getSheets();
-  const rankOf = s => monthSheetRank_(s.getName());
-  const special = [DB_SHEET_NAME, JPX_STATS_SHEET_NAME, TEMPLATE_SHEET_NAME, US_TEMPLATE_SHEET_NAME];
-  const others = sheets.filter(s => special.indexOf(s.getName()) === -1 && rankOf(s) === null);
-  const months = sheets.filter(s => rankOf(s) !== null).sort((a, b) => rankOf(b) - rankOf(a));
-  const wanted = special.map(n => ss.getSheetByName(n)).filter(s => s).concat(others, months);
-  wanted.forEach((sheet, i) => {
-    if (sheet.getIndex() === i + 1) return;
-    ss.setActiveSheet(sheet);
-    ss.moveActiveSheet(i + 1);
-  });
-  return 'シートの並びを直しました';
-}
-
 const STOCK_COL_WIDTH = 3;
 
 const STOCK_START_COL = 12; // 通常銘柄はL列から(C〜K列はプライム/スタンダード/グロースの市場ブロックに固定で使う)
