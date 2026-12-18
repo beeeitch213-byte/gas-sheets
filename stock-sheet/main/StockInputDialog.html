@@ -125,7 +125,7 @@
     </div>
     <div id="formArea">
       <label for="code" id="codeLabel">銘柄コード</label>
-      <input type="text" id="code" placeholder="例: 7203">
+      <input type="text" id="code" placeholder="例: 7203(日経平均は N225)">
       <div id="dupMsg" style="color:#d32f2f; font-size:12px; margin-top:4px; display:none;"></div>
       <div id="nameArea">
         <label for="name">銘柄名</label>
@@ -160,7 +160,7 @@
         document.getElementById('tabJp').classList.toggle('active', m === 'jp');
         document.getElementById('tabUs').classList.toggle('active', m === 'us');
         document.getElementById('codeLabel').textContent = m === 'us' ? 'ティッカー' : '銘柄コード';
-        document.getElementById('code').placeholder = m === 'us' ? '例: NVDA、AAPL、BRK.B' : '例: 7203';
+        document.getElementById('code').placeholder = m === 'us' ? '例: NVDA、AAPL、BRK.B' : '例: 7203(日経平均は N225)';
         document.getElementById('nameArea').style.display = m === 'us' ? 'none' : 'block';
         document.getElementById('usNote').style.display = m === 'us' ? 'block' : 'none';
         document.getElementById('errorMsg').style.display = 'none';
@@ -248,7 +248,7 @@
       function submitForm() {
         const codeInput = document.getElementById('code');
         const nameInput = document.getElementById('name');
-        const code = market === 'us' ? normalizeTicker(codeInput.value) : codeInput.value.trim();
+        const code = market === 'us' ? normalizeTicker(codeInput.value) : codeInput.value.trim().toUpperCase(); // 285a・n225 なども大文字にそろえる
         const name = market === 'us' ? '' : nameInput.value.trim();
         const errorMsg = document.getElementById('errorMsg');
 

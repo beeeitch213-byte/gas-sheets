@@ -195,6 +195,24 @@ function computeSplitCorrectionFactor_(targetDateStr, splits) {
  * (セルに入る数値は「10億円の個数」。例: 12 → 120億円)
  * splitCorrectionFactorは、computeSplitCorrectionFactor_で求めた株式分割補正係数(省略時は1)。
  */
+// ==== 指数(日経平均)を銘柄と同じ列で扱う ====
+// 銘柄コードの代わりに下のコードで追加する(日本株のコードは数字から始まるので、本物の銘柄とはぶつからない)。
+// 終値・前日比は Yahoo のチャート API から入れる。売買代金は空欄(指数の値×出来高は金額にならない)、
+// 業種は INDEX_INDUSTRY_LABEL、信用残は取りに行かずに「-」(信用取引の対象外の銘柄と同じ)。
+const INDEX_YAHOO_SYMBOLS = { 'N225': '^N225' };
+
+const INDEX_INDUSTRY_LABEL = '指数';
+
+function isIndexCode_(code) {
+  return Object.prototype.hasOwnProperty.call(INDEX_YAHOO_SYMBOLS, String(code).toUpperCase());
+}
+
+/** Yahoo の URL に入れる記号(日本株は「コード.T」、指数は INDEX_YAHOO_SYMBOLS の記号。URL 用にエンコード済み) */
+function yahooSymbolOf_(code) {
+  const c = String(code);
+  return encodeURIComponent(isIndexCode_(c) ? INDEX_YAHOO_SYMBOLS[c.toUpperCase()] : c + '.T');
+}
+
 function roundTradingValueToOkuUnit_(close, volume, splitCorrectionFactor) {
   if (close === null || close === undefined || volume === null || volume === undefined) return null;
   const factor = splitCorrectionFactor || 1;
