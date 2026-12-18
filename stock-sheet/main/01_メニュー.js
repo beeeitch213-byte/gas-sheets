@@ -30,7 +30,6 @@ function addStockMenu() {
     .addSubMenu(ui.createMenu('データ修正')
       .addItem('基準セルの書式を全銘柄に再適用', 'runReapplyFormatsFromMenu')
       .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
-      .addItem('シートの並びを直す', 'runReorderSheetsFromMenu')
       .addSeparator()
       .addItem('次月シートを作成', 'runCreateNextMonthSheetFromMenu'))
     .addToUi();
@@ -124,7 +123,3 @@ function runCreateNextMonthSheetFromMenu() {
   runLibFromMenu_(() => createNextMonthSheetNow(), '次月シートを作成しました', '次月シートの作成に失敗しました');
 }
 
-/** 「データ修正 → シートの並びを直す」 */
-function runReorderSheetsFromMenu() {
-  runLibFromMenu_(reorderSheets, 'シートの並びを直しました', 'シートの並びを直せませんでした');
-}
