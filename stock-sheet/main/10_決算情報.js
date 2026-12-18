@@ -68,7 +68,7 @@ function getKessanTargetDialogData() {
     const headRows = sheet.getRange(2, 1, 2, lastCol).getValues(); // 2行目=銘柄コード・業種、3行目=銘柄名
     for (let col = STOCK_START_COL; col <= lastCol; col += STOCK_COL_WIDTH) {
       const code = headRows[0][col - 1];
-      if (!code) continue;
+      if (!code || isIndexCode_(code)) continue; // 指数(日経平均など)は決算が無いので出さない
       stocks.push({ code: String(code).trim().toUpperCase(), name: String(headRows[1][col - 1]), industry: String(headRows[0][col] || '') });
     }
   }
