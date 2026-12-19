@@ -462,6 +462,7 @@ function upsertJpxWeekToSheet_(parsedData, weekStartDate, weekEndDate) {
     writeJpxBlockAtRow_(sheet, insertRow, weekStartDate, weekEndDate, parsedData);
   } else {
     const baseRow = blocks.length > 0 ? blocks[blocks.length - 1].row + 9 : 5;
+    ensureSheetSize_(sheet, baseRow + 8, 0); // 下に足す9行と余白
     if (blocks.length > 0) {
       sheet.getRange(5, 1, 9, 1).copyTo(sheet.getRange(baseRow, 1, 9, 1), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
       sheet.getRange(5, 4, 9, 48).copyTo(sheet.getRange(baseRow, 4, 9, 48), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);

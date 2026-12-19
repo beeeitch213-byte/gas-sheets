@@ -161,6 +161,7 @@ function getUsTemplateSheet_(ss) {
   sheet.setFrozenRows(5);
   sheet.setFrozenColumns(2);
   sheet.setColumnWidths(1, 2, 60);
+  fitSheetToMargin_(sheet, US_SHEET_LAST_ROW, 2); // 作ったばかりのシート(1000行×26列)を、使う分+余白に縮める
   return sheet;
 }
 
@@ -198,8 +199,7 @@ function usPaintHolidays_(sheet, col, year, month) {
 function usAddStockBlock_(sheet, code, name) {
   const blocks = readUsStockBlocks_(sheet);
   const col = blocks.length > 0 ? blocks[blocks.length - 1].col + STOCK_COL_WIDTH : US_STOCK_START_COL;
-  const need = col + STOCK_COL_WIDTH - 1;
-  if (sheet.getMaxColumns() < need) sheet.insertColumnsAfter(sheet.getMaxColumns(), need - sheet.getMaxColumns());
+  ensureSheetSize_(sheet, 0, col + STOCK_COL_WIDTH - 1); // 右に余白(5列)を残して足す
   sheet.getRange(2, col + 1, 1, 2).merge();
   sheet.getRange(3, col, 1, STOCK_COL_WIDTH).merge();
   sheet.getRange(4, col, 1, STOCK_COL_WIDTH).merge();
@@ -370,6 +370,7 @@ function getUsDbSheet_(ss, name) {
   sheet.getRange('A:A').setNumberFormat('yyyy/MM/dd');
   sheet.setFrozenRows(1);
   sheet.setFrozenColumns(1);
+  fitSheetToMargin_(sheet, 1, 1); // 作ったばかりのシート(1000行×26列)を、使う分+余白に縮める(書くときに足す)
   sheet.hideSheet();
   return sheet;
 }
@@ -379,7 +380,7 @@ function usDbEnsureColumn_(sheet, code) {
   const lastCol = Math.max(sheet.getLastColumn(), 1);
   const map = databaseColumnMap_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
   if (map[code]) return map[code];
-  if (sheet.getMaxColumns() < lastCol + 1) sheet.insertColumnsAfter(sheet.getMaxColumns(), 1);
+  ensureSheetSize_(sheet, 0, lastCol + 1);
   sheet.getRange(1, lastCol + 1).setValue(code);
   return lastCol + 1;
 }
@@ -418,7 +419,7 @@ function usDbWriteField_(sheet, data, field, keyFilter) {
   const colMap = databaseColumnMap_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
   const newCodes = codes.filter(c => !colMap[c]);
   if (newCodes.length > 0) {
-    if (sheet.getMaxColumns() < lastCol + newCodes.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), lastCol + newCodes.length - sheet.getMaxColumns());
+    ensureSheetSize_(sheet, 0, lastCol + newCodes.length);
     sheet.getRange(1, lastCol + 1, 1, newCodes.length).setValues([newCodes]);
     newCodes.forEach((c, i) => { colMap[c] = lastCol + 1 + i; });
     lastCol += newCodes.length;
@@ -431,7 +432,6 @@ function usDbWriteField_(sheet, data, field, keyFilter) {
   let maxExisting = '';
   existing.forEach((k, i) => { if (k) { rowOf[k] = i + 2; if (k > maxExisting) maxExisting = k; } });
   const newKeys = keys.filter(k => !rowOf[k]);
-  const ensureRows = need => { if (sheet.getMaxRows() < need) sheet.insertRowsAfter(sheet.getMaxRows(), need - sheet.getMaxRows()); };
 
   if (newKeys.length > 0 && newKeys[0] < maxExisting) {
     // 今ある日より前の日を足すとき(古い履歴のある銘柄を足したときなど)は、全体を読んで日付順に書き直す
@@ -441,7 +441,7 @@ function usDbWriteField_(sheet, data, field, keyFilter) {
     newKeys.forEach(k => { const r = new Array(lastCol).fill(''); r[0] = usDateFromKey_(k); rows[k] = r; });
     keys.forEach(k => Object.keys(byKey[k]).forEach(code => { rows[k][colMap[code] - 1] = byKey[k][code]; }));
     const sorted = Object.keys(rows).sort().map(k => rows[k]);
-    ensureRows(sorted.length + 1);
+    ensureSheetSize_(sheet, sorted.length + 1, 0);
     sheet.getRange(2, 1, sorted.length, lastCol).setValues(sorted);
     if (lastRow - 1 > sorted.length) sheet.getRange(sorted.length + 2, 1, lastRow - 1 - sorted.length, lastCol).clearContent(); // 日付でない行のぶん
     return keys.length;
@@ -450,7 +450,7 @@ function usDbWriteField_(sheet, data, field, keyFilter) {
   // 新しい日は下に足し、書く日の行の範囲だけを読み書きする
   if (newKeys.length > 0) {
     const next = Math.max(lastRow, 1) + 1;
-    ensureRows(next + newKeys.length - 1);
+    ensureSheetSize_(sheet, next + newKeys.length - 1, 0);
     sheet.getRange(next, 1, newKeys.length, 1).setValues(newKeys.map(k => [usDateFromKey_(k)]));
     newKeys.forEach((k, i) => { rowOf[k] = next + i; });
   }
