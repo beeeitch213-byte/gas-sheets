@@ -544,6 +544,13 @@ function getReorderPayloadForDatabase(dbSheet, orderedCodes) {
   }
 
   const currentCodes = blocks.map(b => b.code);
+  // 同じコードの列が2つ以上あると、片方の中身が残って列がずれる(2026/12 に N225 が B列と EN列に重なった)。並べ替えずに知らせる
+  const dups = currentCodes.filter((c, i) => currentCodes.indexOf(c) !== i);
+  if (dups.length > 0) {
+    const status = 'データベース: 同じコードの列が2つ以上あるため、DB は並べ替えませんでした(' + Array.from(new Set(dups)).join(', ') + ')。株式情報のチャットに知らせてください';
+    console.log(status);
+    return { status: status };
+  }
   if (blocks.length < 2 || JSON.stringify(currentCodes) === JSON.stringify(orderedCodes)) {
     return { status: 'データベース: スキップ(変更なし)' };
   }

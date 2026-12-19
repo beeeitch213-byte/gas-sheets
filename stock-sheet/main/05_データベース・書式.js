@@ -25,6 +25,45 @@ function getOrCreateDatabaseColumn(dbSheet, code) {
 }
 
 /**
+ * DB の見出し(1行目)から {コード: 列}。同じコードの列が2つ以上あれば、いちばん左の列を使う
+ * (getOrCreateDatabaseColumn と同じ。読む関数と書く関数で列がずれないように、DB の列はすべてこの決まりで探す)
+ */
+function databaseColumnMap_(headerRow) {
+  const map = {};
+  for (let c = 2; c <= headerRow.length; c++) {
+    const h = headerRow[c - 1];
+    if (h !== '' && h !== null && map[String(h)] === undefined) map[String(h)] = c;
+  }
+  return map;
+}
+
+/** map(databaseColumnMap_)からコードの列。無ければ DB の右端に列を足し、map にも入れる */
+function databaseColumnFromMap_(dbSheet, map, code) {
+  const key = String(code);
+  if (!map[key]) map[key] = getOrCreateDatabaseColumn(dbSheet, key);
+  return map[key];
+}
+
+/**
+ * 4行目のスパークラインを書く(C2: 変わったセルだけ)。formulas は startCol から右の数式(空文字はセルを空にする)。
+ * 今の数式と同じセルは書かない(書くとスパークラインが全部計算し直しになり、銘柄が多いと何十秒もかかるため)。
+ * 書いたセルの数を返す
+ */
+function writeSparklineRow_(sheet, startCol, formulas) {
+  if (formulas.length === 0) return 0;
+  const range = sheet.getRange(4, startCol, 1, formulas.length);
+  const curFormulas = range.getFormulas()[0], curValues = range.getValues()[0];
+  // シートは、引用符の要らないシート名の引用符を外して保存する('DB'!$B$2 → DB!$B$2)ので、そろえてから比べる
+  const norm = f => String(f).replace(/'([A-Za-z0-9_]+)'!/g, '$1!');
+  const differs = formulas.map((f, i) => norm(f) !== norm(curFormulas[i]) || (f === '' && curFormulas[i] === '' && curValues[i] !== ''));
+  const first = differs.indexOf(true);
+  if (first === -1) return 0;
+  const last = differs.lastIndexOf(true);
+  sheet.getRange(4, startCol + first, 1, last - first + 1).setFormulas([formulas.slice(first, last + 1)]);
+  return differs.filter(x => x).length;
+}
+
+/**
  * DBシートの見出し行と日付列を1回で読み込む(1回の更新の中で、前日比の計算とDB書き込みに使い回す)。
  * dateKeys[i] は (i+2)行目の日付を'yyyy-MM-dd'にしたもの(日付でない行はnull)。
  */
@@ -56,10 +95,11 @@ function getPreviousCloseMap(dbSheet, beforeDateStr, dbIndex) {
   });
   if (bestRow === -1) return {};
   const rowVals = dbSheet.getRange(bestRow, 1, 1, idx.lastCol).getValues()[0];
-  const map = {};
-  for (let c = 2; c <= idx.lastCol; c++) {
-    if (idx.headerRow[c - 1] && typeof rowVals[c - 1] === 'number') map[String(idx.headerRow[c - 1])] = rowVals[c - 1];
-  }
+  const map = {}, colMap = databaseColumnMap_(idx.headerRow);
+  Object.keys(colMap).forEach(code => {
+    const v = rowVals[colMap[code] - 1];
+    if (typeof v === 'number') map[code] = v;
+  });
   return map;
 }
 
@@ -73,8 +113,7 @@ function writeClosesToDatabaseForDate(date, priceMap, dbIndex) {
   const dateStr = Utilities.formatDate(date, 'Asia/Tokyo', 'yyyy-MM-dd');
 
   let lastCol = idx.lastCol;
-  const colMap = {};
-  idx.headerRow.forEach((h, i) => { if (h) colMap[String(h)] = i + 1; });
+  const colMap = databaseColumnMap_(idx.headerRow);
 
   const newCodes = codes.filter(c => !colMap[c]);
   if (newCodes.length > 0) {
@@ -216,10 +255,7 @@ function reapplySparklineFormulas(sheet) {
 
   const dbLastCol = Math.max(dbSheet.getLastColumn(), 1);
   const dbHeaderRow = dbSheet.getRange(1, 1, 1, dbLastCol).getValues()[0];
-  const dbColMap = {};
-  for (let c = 2; c <= dbLastCol; c++) {
-    if (dbHeaderRow[c - 1]) dbColMap[String(dbHeaderRow[c - 1])] = c;
-  }
+  const dbColMap = databaseColumnMap_(dbHeaderRow);
 
   const formulas = new Array(lastCol).fill('');
   let count = 0;
@@ -227,8 +263,7 @@ function reapplySparklineFormulas(sheet) {
   const parsedMonth = parseYearMonthFromSheetName(sheet.getName());
   if (parsedMonth) {
     MARKET_VALUE_ITEMS.forEach(item => {
-      let dbCol = dbColMap[item.code];
-      if (!dbCol) { dbCol = getOrCreateDatabaseColumn(dbSheet, item.code); dbColMap[item.code] = dbCol; }
+      const dbCol = databaseColumnFromMap_(dbSheet, dbColMap, item.code);
       formulas[item.col - 1] = buildMarketValueSparklineFormula(columnToLetter(dbCol), parsedMonth.year, parsedMonth.month);
     });
   }
@@ -236,17 +271,13 @@ function reapplySparklineFormulas(sheet) {
   for (let col = STOCK_START_COL; col <= lastCol; col += STOCK_COL_WIDTH) {
     const code = codeRow[col - 1];
     if (!code) continue;
-    let dbCol = dbColMap[String(code)];
-    if (!dbCol) {
-      dbCol = getOrCreateDatabaseColumn(dbSheet, String(code));
-      dbColMap[String(code)] = dbCol;
-    }
+    const dbCol = databaseColumnFromMap_(dbSheet, dbColMap, code);
     formulas[col - 1] = buildSparklineFormula(columnToLetter(dbCol));
     count++;
   }
 
-  sheet.getRange(4, 1, 1, lastCol).setFormulas([formulas]);
-  return sheet.getName() + ': ' + count + '銘柄のスパークラインを再設定';
+  const written = writeSparklineRow_(sheet, 1, formulas);
+  return sheet.getName() + ': ' + count + '銘柄のスパークラインを確認(' + written + 'セルを書き直し)';
 }
 
 // ==== 書式保守 ====

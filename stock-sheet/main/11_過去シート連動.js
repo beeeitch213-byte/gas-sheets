@@ -175,8 +175,9 @@ function runPastSheetSync() {
     if (!currentSheet) { state.running = false; state.errors.push('当月シートが見つかりません'); savePastSyncStateIfCurrent_(state); return; }
     const order = readStockBlocks_(currentSheet);
     const historyCache = {};
+    const run = newPastSyncRun_();
 
-    while (state.queue.length > 0) {
+    while (state.queue.length > 0 || requeueWeeklyRetry_(state, run)) {
       if (Date.now() - startMs > RUN_TIME_LIMIT_MS) break;
       const name = state.queue[0];
       state.current = name;
@@ -185,7 +186,7 @@ function runPastSheetSync() {
       let finished = true;
       if (sheet) {
         try {
-          finished = syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache);
+          finished = syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, run);
         } catch (e) {
           state.errors.push(name + ': ' + e.message);
           if (!savePastSyncStateIfCurrent_(state)) return;
@@ -197,11 +198,10 @@ function runPastSheetSync() {
       if (!savePastSyncStateIfCurrent_(state)) return;
     }
 
-    if (state.queue.length > 0) {
-      const delay = state.nextDelayMs || PAST_SYNC_RETRY_DELAY_MS; // 取得に失敗したときは長めに待つ
-      delete state.nextDelayMs;
+    countWeeklyZeroRun_(state, run);
+    if (state.queue.length > 0 || requeueWeeklyRetry_(state, null)) {
       if (!savePastSyncStateIfCurrent_(state)) return;
-      schedulePastSheetSync_(delay);
+      schedulePastSheetSync_(PAST_SYNC_RETRY_DELAY_MS); // 週の信用残を後回しにしたシートも、1分後の実行で取り直す(新しい実行のほうが取れやすい)
     } else {
       state.running = false;
       state.current = '';
@@ -216,8 +216,9 @@ function runPastSheetSync() {
 /**
  * 1枚のシートを当月の銘柄・並び順に合わせる。時間切れで途中までなら false(次の実行で続きから。何度実行しても同じ結果になる)。
  * order: 当月シートの銘柄 [{code, name, industry}](並び順)
+ * run: この実行の中だけの情報(週の信用残の取得の続けての失敗など。newPastSyncRun_)
  */
-function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
+function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, run) {
   const layout = sheetLayoutOf_(sheet);
   if (!layout) return true; // どちらのレイアウトでもないシートは触らない
   const sheetName = sheet.getName();
@@ -284,11 +285,17 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
   const t2 = elapsed();
 
   // 3b. 昔のレイアウトの、週ごとの信用残(38行目〜)の抜けを埋める
-  // (ここで失敗しても、並び替えなどの続きは進める)
+  // 取れない銘柄があれば後回しにして(state.weeklyRetry)、並び替えなどの続きとほかのシートを進め、最後に取り直す
+  let weeklyDeferred = false;
   if (layout === 'old') {
     if (nearTimeUp()) return false;
     try {
-      if (!fillOldLayoutWeeklyMargin_(sheet, state, startMs)) return false; // 時間切れ・取得失敗(次の実行で続きから)
+      const r = fillOldLayoutWeeklyMargin_(sheet, state, startMs, run);
+      if (r === 'timeup') return false; // 時間切れ(次の実行で続きから)
+      weeklyDeferred = r === 'deferred';
+      state.weeklyRetry = state.weeklyRetry || {};
+      if (weeklyDeferred) state.weeklyRetry[sheetName] = true;
+      else delete state.weeklyRetry[sheetName];
     } catch (e) {
       state.errors.push(sheetName + ': 週の信用残を埋められませんでした(' + e.message + ')');
     }
@@ -305,6 +312,7 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
     reordered = true;
   }
   const t4 = elapsed();
+  let t5 = t4;
 
   // 5. 列を足した・消した・並べ替えたシートだけ、スパークラインと前日比・信用倍率の条件付き書式を直す
   // (何も変わっていないシートで毎回作り直すと、1枚に数十秒かかることがあるため)
@@ -314,17 +322,15 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache) {
       savePastSyncStateIfCurrent_(state);
       return false;
     }
-    if (layout === 'old') {
-      setOldLayoutSparklines_(sheet); // 足した列のスパークラインも、昔のレイアウトの形にそろえる
-      rebuildOldLayoutColorRules_(sheet);
-    } else {
-      reapplySparklineFormulas(sheet);
-      rebuildStockColorRules_(sheet, true); // まとまっていれば何もしない
-    }
+    if (layout === 'old') setOldLayoutSparklines_(sheet); // 足した列のスパークラインも、昔のレイアウトの形にそろえる
+    else reapplySparklineFormulas(sheet);
+    t5 = elapsed();
+    if (layout === 'old') rebuildOldLayoutColorRules_(sheet);
+    else rebuildStockColorRules_(sheet, true); // まとまっていれば何もしない
     delete state.needFinish[sheetName];
   }
   console.log('過去のシート連動 ' + sheetName + ': 列の追加・削除 ' + (t1 - t0) + 'ms / 終値・信用残 ' + (t2 - t1) + 'ms / 週の信用残 ' + (t3 - t2) +
-    'ms / 並べ替え ' + (t4 - t3) + 'ms / スパークライン・書式 ' + (elapsed() - t4) + 'ms');
+    'ms / 並べ替え ' + (t4 - t3) + 'ms / スパークライン ' + (t5 - t4) + 'ms / 書式 ' + (elapsed() - t5) + 'ms' + (weeklyDeferred ? '(週の信用残は後回し)' : ''));
   return true;
 }
 
@@ -351,10 +357,32 @@ function deleteDuplicateStockBlocks_(sheet) {
   return dropCols.length;
 }
 
+/** DB の銘柄ごとの、終値が入っている最初の日 {コード: 'yyyy-MM-dd'}。1回の実行の中では1回だけ読む */
+let pastSyncFirstCloseKeys_ = null;
+function firstCloseKeysFromDatabase_() {
+  if (pastSyncFirstCloseKeys_) return pastSyncFirstCloseKeys_;
+  const out = {};
+  const dbSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DB_SHEET_NAME);
+  if (dbSheet && dbSheet.getLastRow() >= 2 && dbSheet.getLastColumn() >= 2) {
+    const data = dbSheet.getRange(1, 1, dbSheet.getLastRow(), dbSheet.getLastColumn()).getValues();
+    const rowKeys = data.map((r, i) => (i > 0 && r[0] instanceof Date) ? Utilities.formatDate(r[0], 'Asia/Tokyo', 'yyyy-MM-dd') : null);
+    const map = databaseColumnMap_(data[0]);
+    Object.keys(map).forEach(code => {
+      const c = map[code] - 1;
+      let first = '';
+      for (let r = 1; r < data.length; r++) {
+        if (rowKeys[r] && typeof data[r][c] === 'number' && (!first || rowKeys[r] < first)) first = rowKeys[r];
+      }
+      if (first) out[code] = first;
+    });
+  }
+  return (pastSyncFirstCloseKeys_ = out);
+}
+
 /**
  * 終値が抜けている銘柄のコードを返す。今日より前の営業日で、終値(か前日比)のセルが空のものがある銘柄。
  * どの銘柄にも終値が入っていない日(シート全体で取れなかった日)は見ない(全銘柄を取りに行かないように)。
- * 上場前の日・上場した日(前日比が無い)も抜けとして数えるが、取りに行っても埋まらないだけ(1回の実行で1銘柄1回しか取りに行かない)。
+ * 上場前の日(DB に終値が入っている最初の日より前)と上場した日(前日比が無い)は抜けとして数えない(C4。取りに行っても埋まらないため)。
  */
 function findStocksMissingCloses_(sheet) {
   const ym = parseYearMonthFromSheetName(sheet.getName());
@@ -373,8 +401,16 @@ function findStocksMissingCloses_(sheet) {
     if (blocks.some(b => typeof values[d - 1][b.col - 1] === 'number')) rows.push(d - 1);
   }
   // 終値が空いている日か、終値はあるのに前日比が空いている日(以前の埋め方で、月の最初の営業日の前日比が抜けていた)がある銘柄
-  return blocks.filter(b => rows.some(r => values[r][b.col - 1] === '' || (typeof values[r][b.col - 1] === 'number' && values[r][b.col] === '')))
-    .map(b => b.code);
+  const firstKeys = firstCloseKeysFromDatabase_();
+  const keyOf = r => ym.year + '-' + ('0' + ym.month).slice(-2) + '-' + ('0' + (r + 1)).slice(-2);
+  return blocks.filter(b => {
+    const first = firstKeys[b.code]; // DB に無い銘柄は今までどおり全部の日を見る
+    return rows.some(r => {
+      if (first && keyOf(r) < first) return false;                // 上場前
+      if (values[r][b.col - 1] === '') return true;               // 終値が空
+      return typeof values[r][b.col - 1] === 'number' && values[r][b.col] === '' && !(first && keyOf(r) === first); // 前日比が空(上場した日は除く)
+    });
+  }).map(b => b.code);
 }
 
 /**
@@ -410,11 +446,22 @@ const WEEKLY_MARGIN_MAX_PAGES = 4; // 1ページ20週。2026/4 からなら2ペ�
 
 const WEEKLY_MARGIN_CACHE_PREFIX = 'WEEKLY_MARGIN_'; // 取得結果を6時間キャッシュする(ほかのシートでも使い回すため)
 
-const WEEKLY_MARGIN_MAX_FAIL_STREAK = 5; // 続けてこの回数取得に失敗したら(1回失敗するごとに少し待つ)、今回の処理では週の信用残をあきらめる
+// Yahoo!ファイナンスは、時間によって 500 を返すことが多い(2026/12 のテスト: 間隔を1〜4秒に変えても変わらず、
+// ほぼ全部断られる時間・半々の時間・ほぼ全部取れる時間が数分ごとに入れかわる)。そこで、
+//  ・1ページごとに、2秒あけて2回まで取り直す(半々の時間なら、これでほとんど取れる)
+//  ・3銘柄続けて取れなければ、その実行では週の信用残をやめて(後回し)、ほかの手順・ほかのシートを進める
+//  ・後回しにしたシートは、最後に1分後の実行で取り直す。5回の実行で続けて1つも取れなければあきらめる
+const WEEKLY_MARGIN_FETCH_ATTEMPTS = 3; // 1ページを取りに行く回数(最初の1回+取り直し2回)
 
-const WEEKLY_MARGIN_FETCH_INTERVAL_MS = 1000; // 1銘柄取るごとに待つ時間(短い間に続けて取ると、途中から取れなくなるため)
+const WEEKLY_MARGIN_RETRY_WAIT_MS = 2000; // 取り直す前に待つ時間
 
-const WEEKLY_MARGIN_BACKOFF_MS = 5 * 60 * 1000; // 取れなかったときに、次の実行まで待つ時間
+const WEEKLY_MARGIN_MAX_FAIL_STREAK = 3; // 続けてこの数の銘柄が取れなければ、その実行では週の信用残をやめる
+
+const WEEKLY_MARGIN_MAX_ZERO_RUNS = 5; // 続けてこの回数の実行で1つも取れなければ、週の信用残をあきらめる
+
+const WEEKLY_MARGIN_MAX_STOCK_RETRIES = 6; // 1銘柄が(ほかは取れるのに)この回数続けて取れなければ、その銘柄はあきらめる(ずっと取り直し続けないように)
+
+const WEEKLY_MARGIN_FETCH_INTERVAL_MS = 1000; // 1銘柄取るごとに待つ時間
 
 const OLD_LAYOUT_MARGIN_MAX_WEEKS = 6; // 1か月に入る週の数の上限(39〜44行目)
 
@@ -474,25 +521,39 @@ function ensureOldLayoutMarginWeeks_(sheet, blocks) {
   return dates.map((d, i) => ({ row: MARGIN_FIRST_ROW + i, key: Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd') }));
 }
 
+/** 最後に fetchWeeklyMarginHistory_ が取れなかったわけ {kind: 'transient'(500 など。時間をおけば取れる)/ 'noTable'(ページに表が無い), detail} */
+let weeklyMarginLastError_ = null;
+
 /**
  * Yahoo!ファイナンスの信用残時系列を取る。{'yyyy-MM-dd': [売残, 買残](株)}。oldestKey の週まで(ページをめくって)取る。
- * 取れなければ null(ページが開けない・表が見つからない)。信用取引の無い銘柄・上場前は {} になる。
+ * 取れなければ null(わけは weeklyMarginLastError_)。信用取引の無い銘柄・上場前は {} になる。
  */
 function fetchWeeklyMarginHistory_(code, oldestKey) {
+  weeklyMarginLastError_ = null;
   if (isIndexCode_(code)) return {}; // 指数(日経平均)は信用残が無い
   const result = {};
   for (let page = 1; page <= WEEKLY_MARGIN_MAX_PAGES; page++) {
     const url = WEEKLY_MARGIN_URL_PREFIX + encodeURIComponent(code) + '.T/history?styl=margin&page=' + page;
-    let html = null;
-    for (let attempt = 0; attempt < 2 && html === null; attempt++) {
-      if (attempt > 0) Utilities.sleep(1500);
+    let html = null, detail = '';
+    for (let attempt = 0; attempt < WEEKLY_MARGIN_FETCH_ATTEMPTS && html === null; attempt++) {
+      if (attempt > 0) Utilities.sleep(WEEKLY_MARGIN_RETRY_WAIT_MS);
       try {
         const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });
         if (res.getResponseCode() === 200) html = res.getContentText('UTF-8');
-      } catch (e) {}
+        else detail = 'HTTP ' + res.getResponseCode();
+      } catch (e) {
+        detail = '例外(' + e.message + ')';
+      }
     }
-    if (html === null) return page === 1 ? null : result;
-    if (page === 1 && html.indexOf('信用倍率') === -1) return null; // ページの作りが変わった
+    if (html === null) {
+      if (page > 1) return result; // 2ページ目からは、取れたところまで使う
+      weeklyMarginLastError_ = { kind: 'transient', detail: detail + '×' + WEEKLY_MARGIN_FETCH_ATTEMPTS + '回' };
+      return null;
+    }
+    if (page === 1 && html.indexOf('信用倍率') === -1) { // ページの作りが変わった・信用残の表が無い銘柄
+      weeklyMarginLastError_ = { kind: 'noTable', detail: '表なし' };
+      return null;
+    }
 
     let oldest = null, rows = 0;
     (html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) || []).forEach(tr => {
@@ -529,38 +590,86 @@ function pastSyncWeeklyOldestKey_(state) {
   return (state.weeklyOldestKey = oldest);
 }
 
-/** 週の信用残(キャッシュがあれば使う)。取れなければ null(あとで取り直す)/ 今回はあきらめるなら false */
-function getWeeklyMarginForPastSync_(code, oldestKey, state) {
-  if (state.weeklyMarginOff) return false;
-  const cache = CacheService.getScriptCache(), cacheKey = WEEKLY_MARGIN_CACHE_PREFIX + code;
-  try {
-    const cached = JSON.parse(cache.get(cacheKey) || 'null');
-    if (cached && cached.oldest <= oldestKey) return cached.data;
-  } catch (e) {}
-  const data = fetchWeeklyMarginHistory_(code, oldestKey);
-  Utilities.sleep(WEEKLY_MARGIN_FETCH_INTERVAL_MS);
-  if (data) {
-    state.weeklyFailStreak = 0;
-    try { cache.put(cacheKey, JSON.stringify({ oldest: oldestKey, data: data }), 21600); } catch (e) {}
-    return data;
-  }
-  state.weeklyFailStreak = (state.weeklyFailStreak || 0) + 1;
-  if (state.weeklyFailStreak >= WEEKLY_MARGIN_MAX_FAIL_STREAK) {
-    state.weeklyMarginOff = true;
-    state.errors.push('Yahoo!ファイナンスから週の信用残を取得できませんでした(昔のレイアウトの信用残は埋めていません)');
-    return false;
-  }
-  return null;
+/** この実行の中だけの情報(状態には保存しない) */
+function newPastSyncRun_() {
+  return {
+    weeklyStreak: 0,      // 週の信用残が、続けて取れなかった銘柄の数
+    weeklyOk: 0,          // この実行で取れた銘柄の数
+    weeklyStopped: false, // この実行では週の信用残をやめた
+    lastWeeklyError: ''   // 最後に取れなかったわけ(ログ・メッセージ用)
+  };
 }
 
 /**
- * 昔のレイアウトのシートの、週の信用残の空いているセルを埋める。最後まで終われば true、時間切れ・取り直しなら false。
- * 取れなかったら、そこで止めて少し待ってから(WEEKLY_MARGIN_BACKOFF_MS)続きを取る。同じ銘柄が3回取れなければ、その銘柄はあきらめる。
+ * 週の信用残(キャッシュがあれば使う)。{status, data}
+ *  'ok': 取れた / 'noTable': ページに表が無い(銘柄ごとに数える) / 'retry': 時間をおけば取れそう(後回し) / 'off': あきらめた・この実行ではやめた
  */
-function fillOldLayoutWeeklyMargin_(sheet, state, startMs) {
+function getWeeklyMarginForPastSync_(code, oldestKey, state, run) {
+  if (state.weeklyMarginOff) return { status: 'off' };
+  const cache = CacheService.getScriptCache(), cacheKey = WEEKLY_MARGIN_CACHE_PREFIX + code;
+  try {
+    const cached = JSON.parse(cache.get(cacheKey) || 'null');
+    if (cached && cached.oldest <= oldestKey) return { status: 'ok', data: cached.data };
+  } catch (e) {}
+  if (run.weeklyStopped) return { status: 'off' }; // この実行ではもう取りに行かない(キャッシュにある分は使う)
+  const data = fetchWeeklyMarginHistory_(code, oldestKey);
+  Utilities.sleep(WEEKLY_MARGIN_FETCH_INTERVAL_MS);
+  if (data) {
+    run.weeklyStreak = 0;
+    run.weeklyOk++;
+    try { cache.put(cacheKey, JSON.stringify({ oldest: oldestKey, data: data }), 21600); } catch (e) {}
+    return { status: 'ok', data: data };
+  }
+  const err = weeklyMarginLastError_ || { kind: 'transient', detail: '不明' };
+  run.lastWeeklyError = err.detail;
+  console.log('週の信用残 ' + code + ': 取れませんでした(' + err.detail + ')'); // C8: 返事の番号などを残す
+  if (err.kind === 'noTable') return { status: 'noTable' };
+  run.weeklyStreak++;
+  if (run.weeklyStreak >= WEEKLY_MARGIN_MAX_FAIL_STREAK) {
+    run.weeklyStopped = true;
+    console.log('週の信用残: ' + run.weeklyStreak + '銘柄続けて取れなかったので、この実行では後回しにします');
+  }
+  return { status: 'retry' };
+}
+
+/**
+ * 実行の終わりに呼ぶ: 週の信用残をこの実行でやめた(後回しにした)のに1つも取れなかった実行を数え、
+ * WEEKLY_MARGIN_MAX_ZERO_RUNS 回続いたらあきらめる。1つでも取れたら数え直す
+ */
+function countWeeklyZeroRun_(state, run) {
+  if (run.weeklyOk > 0) { state.weeklyZeroRuns = 0; return; }
+  if (!run.weeklyStopped || state.weeklyMarginOff) return;
+  state.weeklyZeroRuns = (state.weeklyZeroRuns || 0) + 1;
+  if (state.weeklyZeroRuns < WEEKLY_MARGIN_MAX_ZERO_RUNS) return;
+  state.weeklyMarginOff = true;
+  state.weeklyRetry = {};
+  state.errors.push('Yahoo!ファイナンスから週の信用残を取得できませんでした(最後の返事: ' + run.lastWeeklyError + '。昔のレイアウトの信用残は、次に過去のシートを合わせるときに取り直します)');
+}
+
+/**
+ * キューが空になったとき: 週の信用残を後回しにしたシート(state.weeklyRetry)をキューに戻す。戻したら true。
+ * run を渡したとき(実行の途中)は、この実行で週の信用残をやめていなければ戻す(続けて同じ実行で取り直す)。
+ * run が null のとき(実行の終わり)は、次の実行のために戻す
+ */
+function requeueWeeklyRetry_(state, run) {
+  const names = Object.keys(state.weeklyRetry || {});
+  if (names.length === 0 || state.weeklyMarginOff || state.queue.length > 0) return false;
+  if (run && run.weeklyStopped) return false;
+  state.queue = names;
+  state.weeklyRetry = {};
+  state.total += names.length;
+  return true;
+}
+
+/**
+ * 昔のレイアウトのシートの、週の信用残の空いているセルを埋める。
+ * 戻り値: 'done'(最後まで終わった)/ 'timeup'(時間切れ。次の実行で続きから)/ 'deferred'(取れなかった銘柄があり、後回しにした)。
+ * ページに表が無い銘柄は、3回続いたらその銘柄はあきらめる。
+ */
+function fillOldLayoutWeeklyMargin_(sheet, state, startMs, run) {
   const blocks = readStockBlocks_(sheet);
   const weeks = ensureOldLayoutMarginWeeks_(sheet, blocks);
-  if (weeks.length === 0 || blocks.length === 0) return true;
+  if (weeks.length === 0 || blocks.length === 0) return 'done';
   const lastCol = blocks[blocks.length - 1].col + STOCK_COL_WIDTH - 1;
   const values = sheet.getRange(MARGIN_FIRST_ROW, 1, weeks.length, lastCol).getValues();
   const blank = v => v === '' || v === null;
@@ -578,22 +687,36 @@ function fillOldLayoutWeeklyMargin_(sheet, state, startMs) {
     if (data.length === 0) return;
     Sheets.Spreadsheets.Values.batchUpdate({ valueInputOption: 'RAW', data: data.splice(0) }, SpreadsheetApp.getActiveSpreadsheet().getId());
   };
+  let deferred = false;
   for (const b of needs) {
-    if (Date.now() - startMs > RUN_TIME_LIMIT_MS) { flush(); return false; }
+    if (Date.now() - startMs > RUN_TIME_LIMIT_MS) { flush(); return 'timeup'; }
     if ((state.weeklyFailures[b.code] || 0) >= PAST_SYNC_FETCH_MAX_FAILURES) continue;
-    const history = getWeeklyMarginForPastSync_(b.code, oldestKey, state);
-    if (history === false) break; // 今回はあきらめる
-    if (history === null) {
-      state.weeklyFailures[b.code] = (state.weeklyFailures[b.code] || 0) + 1;
-      if (state.weeklyFailures[b.code] >= PAST_SYNC_FETCH_MAX_FAILURES) {
-        state.errors.push(b.code + ': 週の信用残を取得できませんでした');
-        continue;
-      }
-      flush();
-      state.nextDelayMs = WEEKLY_MARGIN_BACKOFF_MS; // 少し待ってから続きを取る
-      return false;
+    const got = getWeeklyMarginForPastSync_(b.code, oldestKey, state, run);
+    if (got.status === 'off') {
+      if (state.weeklyMarginOff) break; // あきらめた
+      deferred = true; // この実行ではやめた。この銘柄は後回し(キャッシュにある銘柄は埋めるので、次の銘柄へ)
+      continue;
     }
+    if (got.status === 'retry') { // この銘柄は後回し(次の銘柄へ)
+      state.weeklyRetries = state.weeklyRetries || {};
+      state.weeklyRetries[b.code] = (state.weeklyRetries[b.code] || 0) + 1;
+      if (state.weeklyRetries[b.code] >= WEEKLY_MARGIN_MAX_STOCK_RETRIES) {
+        state.weeklyFailures[b.code] = PAST_SYNC_FETCH_MAX_FAILURES; // この処理の中ではもう取りに行かない
+        state.errors.push(b.code + ': 週の信用残を取得できませんでした(' + run.lastWeeklyError + ')');
+      } else {
+        deferred = true;
+      }
+      continue;
+    }
+    if (got.status === 'noTable') {
+      state.weeklyFailures[b.code] = (state.weeklyFailures[b.code] || 0) + 1;
+      if (state.weeklyFailures[b.code] >= PAST_SYNC_FETCH_MAX_FAILURES) state.errors.push(b.code + ': 週の信用残を取得できませんでした(信用残の表がありません)');
+      else deferred = true;
+      continue;
+    }
+    const history = got.data;
     delete state.weeklyFailures[b.code];
+    if (state.weeklyRetries) delete state.weeklyRetries[b.code];
     let changed = false;
     const rows = weeks.map((w, i) => {
       const cur = values[i].slice(b.col - 1, b.col + 2);
@@ -615,7 +738,7 @@ function fillOldLayoutWeeklyMargin_(sheet, state, startMs) {
     const formatRow = Array.from({ length: width }, (_, i) => (i % STOCK_COL_WIDTH === 2) ? '#,##0.00' : '#,##0');
     sheet.getRange(MARGIN_FIRST_ROW, OLD_LAYOUT_STOCK_START_COL, weeks.length, width).setNumberFormats(weeks.map(() => formatRow));
   }
-  return true;
+  return deferred ? 'deferred' : 'done';
 }
 
 // ==== 昔のレイアウトの月次シートの修理(1回だけ使う) ====
@@ -680,15 +803,18 @@ function setOldLayoutSparklines_(sheet) {
   const ym = parseYearMonthFromSheetName(sheet.getName());
   const blocks = readOldLayoutStockBlocks_(sheet);
   const dbSheet = getOrCreateDatabaseSheet();
+  // DB の見出しは1回だけ読む(C1。銘柄ごとに読み直すと、それだけで何秒もかかる)
+  const dbMap = databaseColumnMap_(dbSheet.getRange(1, 1, 1, Math.max(dbSheet.getLastColumn(), 1)).getValues()[0]);
+  const dbCol = code => columnToLetter(databaseColumnFromMap_(dbSheet, dbMap, code));
   const lastCol = sheet.getLastColumn();
   const formulas = new Array(lastCol - 2).fill('');
   if (ym) {
     OLD_LAYOUT_MARKET_ITEMS.forEach(m => {
-      formulas[m.col - 3] = buildMarketValueSparklineFormula(columnToLetter(getOrCreateDatabaseColumn(dbSheet, m.code)), ym.year, ym.month);
+      formulas[m.col - 3] = buildMarketValueSparklineFormula(dbCol(m.code), ym.year, ym.month);
     });
   }
-  blocks.forEach(b => { formulas[b.col - 3] = buildSparklineFormula(columnToLetter(getOrCreateDatabaseColumn(dbSheet, b.code))); });
-  sheet.getRange(4, 3, 1, lastCol - 2).setFormulas([formulas]);
+  blocks.forEach(b => { formulas[b.col - 3] = buildSparklineFormula(dbCol(b.code)); });
+  writeSparklineRow_(sheet, 3, formulas); // 変わったセルだけ書く(C2)
   return blocks.length + (ym ? OLD_LAYOUT_MARKET_ITEMS.length : 0);
 }
 
