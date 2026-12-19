@@ -23,6 +23,8 @@ const US_LOOKBACK_DAYS = 14; // 毎日の更新で、さかのぼって空いて
 
 const US_FETCH_BATCH = 10;
 
+const US_HISTORY_RANGE = '2y'; // 過去のシートを埋めるときに取る長さ(いちばん古い米株のシートまで届くように)
+
 const US_WEEKDAY_NAMES_ = ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'];
 
 // ---- 米国の休場日(NYSE) ----
@@ -320,6 +322,40 @@ function updateUsDailyClose() {
   return message;
 }
 
+// ---- 過去のシート ----
+
+/**
+ * 「データ修正 → 米国株の過去のシートを作る」: 日本株の月次シート(JP)がある月のうち、米株のシートが無い月の分を
+ * テンプレート(TP US)から作り(銘柄はテンプレートと同じ並び)、米株のシートの全部の空いているところを埋める。
+ * 終値がそろった最後の米国の取引日より後の月(来月の JP シートなど)は作らない。何度実行しても、空いているところを埋めるだけ。
+ */
+function createUsPastSheets() {
+  return withStockColumnLock_('米国株の過去のシートを作る', () => {
+    const ss = getMainSpreadsheet();
+    const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
+    const codes = template ? readUsStockBlocks_(template).map(b => b.code) : [];
+    if (codes.length === 0) return '米国株: 銘柄がありません(「新規銘柄を追加」の「米国株」タブから足してください)';
+    const last = usLastCompletedSession_(new Date());
+    const lastMonth = new Date(last.getFullYear(), last.getMonth(), 1);
+    const months = ss.getSheets().map(s => parseYearMonthFromSheetName(s.getName()))
+      .filter(ym => ym && new Date(ym.year, ym.month - 1, 1) <= lastMonth)
+      .sort((a, b) => (b.year - a.year) || (b.month - a.month)); // 新しい月から作る(並びは placeMonthSheet_ が決める)
+    const created = [];
+    months.forEach(ym => {
+      if (getUsMonthSheet_(ss, ym.year, ym.month, false)) return;
+      getUsMonthSheet_(ss, ym.year, ym.month, true);
+      created.push(usMonthSheetName_(ym.year, ym.month));
+    });
+    const fetched = usFetchDaily_(codes, US_HISTORY_RANGE);
+    let filled = 0;
+    listUsMonthSheets_(ss).forEach(sheet => { filled += usFillSheet_(sheet, fetched.data, date => date <= last); });
+    let message = '米国株: ' + (created.length > 0 ? created.join('・') + 'を作りました。' : '作るシートはありませんでした。')
+      + '終値を' + filled + '件入れました';
+    if (fetched.failed.length > 0) message += '(取得できなかった銘柄: ' + fetched.failed.join(', ') + ')';
+    return message;
+  });
+}
+
 // ---- メニュー ----
 
 // 米国株の追加・削除は、日本株と同じ「新規銘柄を追加」(StockInputDialog)・「銘柄を削除」(DeleteStockDialog)の「米国株」タブから行う。
@@ -350,7 +386,7 @@ function addUsStockFromDialog(ticker) {
     usAddStockBlock_(template, code, name);
     const last = usLastCompletedSession_(new Date());
     getUsMonthSheet_(ss, last.getFullYear(), last.getMonth() + 1, true); // 今月のシートが無ければ作る(テンプレートから作るので、足した銘柄も入る)
-    const fetched = usFetchDaily_([code], '3mo');
+    const fetched = usFetchDaily_([code], US_HISTORY_RANGE); // 過去のシートも埋める
     let filled = 0;
     listUsMonthSheets_(ss).forEach(sheet => {
       if (!readUsStockBlocks_(sheet).some(b => b.code === code)) usAddStockBlock_(sheet, code, name);
@@ -432,4 +468,9 @@ function usReorderSheet_(sheet, order) {
 /** 「データ更新 → 米国株の終値を今すぐ更新」 */
 function runUpdateUsDailyCloseFromMenu() {
   runLibFromMenu_(updateUsDailyClose, '米国株の終値を更新しました', '米国株の終値の更新に失敗しました');
+}
+
+/** 「データ修正 → 米国株の過去のシートを作る」 */
+function runCreateUsPastSheetsFromMenu() {
+  runLibFromMenu_(createUsPastSheets, '米国株の過去のシートを作りました', '米国株の過去のシートを作れませんでした');
 }

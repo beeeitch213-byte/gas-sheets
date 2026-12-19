@@ -30,6 +30,7 @@ function addStockMenu() {
     .addSubMenu(ui.createMenu('データ修正')
       .addItem('基準セルの書式を全銘柄に再適用', 'runReapplyFormatsFromMenu')
       .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
+      .addItem('米国株の過去のシートを作る', 'runCreateUsPastSheetsFromMenu')
       .addSeparator()
       .addItem('次月シートを作成', 'runCreateNextMonthSheetFromMenu'))
     .addToUi();
