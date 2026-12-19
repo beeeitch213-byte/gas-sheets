@@ -26,7 +26,14 @@ const US_FETCH_BATCH = 10;
 
 const US_HISTORY_RANGE = '2y'; // 過去のシートを埋めるときに取る長さ(いちばん古い米株のシートまで届くように)
 
-const US_DB_HISTORY_RANGE = 'max'; // US DB・US 代金に入れる長さ(上場からの全部)
+const US_DB_HISTORY_RANGE = '5y'; // US DB・US 代金を作るときに取る長さ(この中から直近 DB_BACKFILL_YEARS 年分を入れる)
+
+/** US DB・US 代金に入れるいちばん古い日('yyyy-MM-dd')。日本株の DB と同じ DB_BACKFILL_YEARS 年前 */
+function usDbFirstKey_() {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - DB_BACKFILL_YEARS);
+  return usDbKeyOf_(d);
+}
 
 // 米国株のデータベース(日本株の DB と同じ形: A列=米国の取引日、1行目=ティッカー)。どちらも非表示で、DB のすぐ右に置く。
 // スパークライン(4行目)とチャートは US DB・US 代金を読む
@@ -554,7 +561,7 @@ function createUsPastSheets() {
 }
 
 /**
- * 「データ修正 → 米国株のデータベースを作り直す」: TP US の全銘柄の上場からの日足を取り直して US DB・US 代金に入れ
+ * 「データ修正 → 米国株のデータベースを作り直す」: TP US の全銘柄の直近 DB_BACKFILL_YEARS 年(3年)の日足を取り直して US DB・US 代金に入れ
  * (同じ日・銘柄は上書き)、TP US と米株のシートの全部のスパークラインを US DB を見る式にそろえる。何度実行してもよい
  */
 function buildUsDatabase() {
@@ -564,8 +571,8 @@ function buildUsDatabase() {
     const codes = template ? readUsStockBlocks_(template).map(b => b.code) : [];
     if (codes.length === 0) return '米国株: 銘柄がありません(「新規銘柄を追加」の「米国株」タブから足してください)';
     const last = usLastCompletedSession_(new Date()), lastKey = usDbKeyOf_(last);
-    const fetched = usFetchDaily_(codes, US_DB_HISTORY_RANGE);
-    usDbWrite_(ss, fetched.data, key => key <= lastKey);
+    const fetched = usFetchDaily_(codes, US_DB_HISTORY_RANGE), firstKey = usDbFirstKey_();
+    usDbWrite_(ss, fetched.data, key => key >= firstKey && key <= lastKey);
     const db = getUsDbSheet_(ss, US_DB_SHEET_NAME);
     const sheets = [template].concat(listUsMonthSheets_(ss));
     let cells = 0;
@@ -706,8 +713,9 @@ function addUsStockFromDialog(ticker) {
     const template = getUsTemplateSheet_(ss);
     if (readUsStockBlocks_(template).some(b => b.code === code)) return { code: code, name: name, message: code + '(' + name + ')はもう入っています' };
     const last = usLastCompletedSession_(new Date()), lastKey = usDbKeyOf_(last);
-    const fetched = usFetchDaily_([code], US_DB_HISTORY_RANGE); // 上場からの全部(US DB・US 代金に入れ、過去のシートも埋める)
-    usDbWrite_(ss, fetched.data, key => key <= lastKey); // スパークラインが US DB を見るので、列を先に作る
+    const fetched = usFetchDaily_([code], US_DB_HISTORY_RANGE); // US DB・US 代金(直近3年)に入れ、過去のシートも埋める
+    const firstKey = usDbFirstKey_();
+    usDbWrite_(ss, fetched.data, key => key >= firstKey && key <= lastKey); // スパークラインが US DB を見るので、列を先に作る
     usAddStockBlock_(template, code, name);
     if (isUsIndexCode_(code)) usReorderSheet_(template, []); // 指数は左端へ
     getUsMonthSheet_(ss, last.getFullYear(), last.getMonth() + 1, true); // 今月のシートが無ければ作る(テンプレートから作るので、足した銘柄も入る)
