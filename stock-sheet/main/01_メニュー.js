@@ -31,6 +31,8 @@ function addStockMenu() {
       .addItem('基準セルの書式を全銘柄に再適用', 'runReapplyFormatsFromMenu')
       .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
       .addItem('米国株の過去のシートを作る', 'runCreateUsPastSheetsFromMenu')
+      .addItem('米国株のデータベースを作り直す', 'runBuildUsDatabaseFromMenu')
+      .addItem('使っていない行・列を消す', 'runTrimAllSheetsFromMenu')
       .addSeparator()
       .addItem('次月シートを作成', 'runCreateNextMonthSheetFromMenu'))
     .addToUi();
@@ -57,7 +59,7 @@ function runLibFromMenu_(fn, defaultMessage, failPrefix) {
 
 /** 「終値・前日比を更新(日付入力)」: 単日または期間を指定するダイアログを開く */
 function updateCloseByDateUI() {
-  const html = HtmlService.createHtmlOutputFromFile('UpdateCloseDialog').setWidth(360).setHeight(320);
+  const html = HtmlService.createHtmlOutputFromFile('UpdateCloseDialog').setWidth(360).setHeight(370);
   SpreadsheetApp.getUi().showModalDialog(html, '終値・前日比を更新(日付入力)');
 }
 
@@ -117,6 +119,16 @@ function runUpdateJpxStatsForDateFromDialog(startDateStr, endDateStr, forceRefet
 
 function runReapplyFormatsFromMenu() {
   runLibFromMenu_(() => reapplyAllFormatsFromTemplate(), '基準セルの書式を再適用しました', '処理に失敗しました');
+}
+
+/** 「使っていない行・列を消す」: 全部のシートを、使っている最後の行・列 + 余白(5行・5列)にそろえる(05_データベース・書式) */
+function runTrimAllSheetsFromMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const answer = ui.alert('使っていない行・列を消す',
+    '全部のシートの、使っていない下の行・右の列を消して、余白を5行・5列にそろえます(値・式・ボタンのある行・列は消しません)。実行しますか?',
+    ui.ButtonSet.YES_NO);
+  if (answer !== ui.Button.YES) return;
+  runLibFromMenu_(trimAllSheetsToMargin, '使っていない行・列を消しました', '使っていない行・列を消せませんでした');
 }
 
 /** 「次月シートを作成」: 毎日の更新では月末の6日前から自動で作るが、それより前に作りたいとき用 */

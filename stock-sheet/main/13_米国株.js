@@ -5,7 +5,8 @@
 //  ・前日比の基準は通常取引の終値(現地16:00、日本時間で冬は翌朝6:00・夏は翌朝5:00)。プレ・アフター・夜間取引は入れない
 //  ・銘柄の一覧は「TP US」が元。銘柄の追加・削除・並び替えはテンプレートと米株の月次シートの全部に行う
 //    (「新規銘柄を追加」「銘柄を削除」「銘柄を並び替え」の「米国株」タブから)
-//  ・データは Yahoo のチャート API(日本株と同じ。ティッカーに .T を付けない)
+//  ・データは Yahoo のチャート API(日本株と同じ。ティッカーに .T を付けない)。NASDAQ Composite はコード IXIC(US_INDEX_SYMBOLS)
+//  ・終値・売買代金は、日本株の DB と同じ形の US DB・US 代金(非表示)にも入れる。4行目のスパークラインとチャートはそこを読む
 // 時間主導トリガー updateUsDailyClose を毎朝7時台に動かす(米国の大引けのあと)。
 // 新しい月の最初の取引日の分を入れるときに、その月のシートをテンプレートから作る。
 // 日本株のシート(JP 12/26)とは名前が違うので、日本株の処理(過去のシート連動など)には入らない。
@@ -24,6 +25,29 @@ const US_LOOKBACK_DAYS = 14; // 毎日の更新で、さかのぼって空いて
 const US_FETCH_BATCH = 10;
 
 const US_HISTORY_RANGE = '2y'; // 過去のシートを埋めるときに取る長さ(いちばん古い米株のシートまで届くように)
+
+const US_DB_HISTORY_RANGE = '5y'; // US DB・US 代金を作るときに取る長さ(この中から直近 DB_BACKFILL_YEARS 年分を入れる)
+
+/** US DB・US 代金に入れるいちばん古い日('yyyy-MM-dd')。日本株の DB と同じ DB_BACKFILL_YEARS 年前 */
+function usDbFirstKey_() {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - DB_BACKFILL_YEARS);
+  return usDbKeyOf_(d);
+}
+
+// 米国株のデータベース(日本株の DB と同じ形: A列=米国の取引日、1行目=ティッカー)。どちらも非表示で、DB のすぐ右に置く。
+// スパークライン(4行目)とチャートは US DB・US 代金を読む
+const US_DB_SHEET_NAME = 'US DB';        // 終値(ドル)
+
+const US_VALUE_DB_SHEET_NAME = 'US 代金'; // 売買代金(百万ドル)
+
+// 米国の指数。ティッカーの代わりに下のコードで追加する(入力は ^IXIC でもよい)。
+// 終値・前日比を入れ、売買代金は空欄(指数の値×出来高は金額にならない)。並び替えではいつも左端に置く
+const US_INDEX_SYMBOLS = { 'IXIC': '^IXIC' }; // NASDAQ Composite
+
+function isUsIndexCode_(code) {
+  return Object.prototype.hasOwnProperty.call(US_INDEX_SYMBOLS, String(code).toUpperCase());
+}
 
 const US_WEEKDAY_NAMES_ = ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'];
 
@@ -137,6 +161,7 @@ function getUsTemplateSheet_(ss) {
   sheet.setFrozenRows(5);
   sheet.setFrozenColumns(2);
   sheet.setColumnWidths(1, 2, 60);
+  fitSheetToMargin_(sheet, US_SHEET_LAST_ROW, 2); // 作ったばかりのシート(1000行×26列)を、使う分+余白に縮める
   return sheet;
 }
 
@@ -174,17 +199,15 @@ function usPaintHolidays_(sheet, col, year, month) {
 function usAddStockBlock_(sheet, code, name) {
   const blocks = readUsStockBlocks_(sheet);
   const col = blocks.length > 0 ? blocks[blocks.length - 1].col + STOCK_COL_WIDTH : US_STOCK_START_COL;
-  const need = col + STOCK_COL_WIDTH - 1;
-  if (sheet.getMaxColumns() < need) sheet.insertColumnsAfter(sheet.getMaxColumns(), need - sheet.getMaxColumns());
+  ensureSheetSize_(sheet, 0, col + STOCK_COL_WIDTH - 1); // 右に余白(5列)を残して足す
   sheet.getRange(2, col + 1, 1, 2).merge();
   sheet.getRange(3, col, 1, STOCK_COL_WIDTH).merge();
   sheet.getRange(4, col, 1, STOCK_COL_WIDTH).merge();
-  const L = columnToLetter(col);
-  const closes = L + CLOSE_FIRST_ROW + ':' + L + (CLOSE_FIRST_ROW + 30);
+  const dbCol = usDbEnsureColumn_(getUsDbSheet_(getMainSpreadsheet(), US_DB_SHEET_NAME), code);
   sheet.getRange(2, col, 4, STOCK_COL_WIDTH).setValues([
     [code, '', ''],
     [name, '', ''],
-    ['=IFERROR(SPARKLINE(FILTER(' + closes + ',ISNUMBER(' + closes + '))),"")', '', ''],
+    [usSparklineFormula_(columnToLetter(dbCol)), '', ''],
     ['終値', '前日比', '売買代金']
   ]);
   sheet.getRange(2, col, 4, STOCK_COL_WIDTH).setHorizontalAlignment('center');
@@ -214,13 +237,19 @@ function usRebuildChangeColors_(sheet) {
 
 // ---- データの取得と書き込み ----
 
-/** Yahoo のティッカー(大文字、BRK.B → BRK-B) */
+/** シートに入れるティッカー(大文字、BRK.B → BRK-B、^IXIC → IXIC) */
 function usNormalizeTicker_(code) {
-  return String(code).trim().toUpperCase().replace(/\./g, '-');
+  return String(code).trim().toUpperCase().replace(/^\^/, '').replace(/\./g, '-');
+}
+
+/** Yahoo の記号(指数は US_INDEX_SYMBOLS の記号) */
+function usYahooSymbolOf_(code) {
+  const c = usNormalizeTicker_(code);
+  return isUsIndexCode_(c) ? US_INDEX_SYMBOLS[c] : c;
 }
 
 function usChartUrl_(code, range) {
-  return 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(usNormalizeTicker_(code)) + '?range=' + range + '&interval=1d';
+  return 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(usYahooSymbolOf_(code)) + '?range=' + range + '&interval=1d';
 }
 
 /** チャートの応答 → {meta, days: [{key: 'yyyy-MM-dd'(現地), close, volume}](古い順)}。読めなければ null */
@@ -248,14 +277,16 @@ function usFetchDaily_(codes, range) {
     const responses = UrlFetchApp.fetchAll(batch.map(c => ({ url: usChartUrl_(c, range), muteHttpExceptions: true })));
     batch.forEach((code, k) => {
       const chart = usParseChart_(responses[k]);
-      if (!chart) { failed.push(code); return; }
+      // 長い期間(max など)で日足でない形(月足など)が返ってきたら、使わない
+      if (!chart || (chart.meta.dataGranularity && chart.meta.dataGranularity !== '1d')) { failed.push(code); return; }
+      const isIndex = isUsIndexCode_(code);
       const map = {};
       chart.days.forEach((day, j) => {
         const prev = j > 0 ? chart.days[j - 1].close : null;
         map[day.key] = {
           close: Math.round(day.close * 100) / 100,
           change: prev ? day.close / prev - 1 : '',
-          value: day.volume != null ? Math.round(day.close * day.volume / 1e6) : ''
+          value: !isIndex && day.volume != null ? Math.round(day.close * day.volume / 1e6) : ''
         };
       });
       out[code] = map;
@@ -295,6 +326,175 @@ function usFillSheet_(sheet, data, dayFilter, onlyCode) {
 }
 
 /**
+ * 日付入力用: 1枚の米株シートの、指定した日の値を取り直した値で上書きする(取れなかった銘柄×日はそのまま)。
+ * 毎日の更新が使う usFillSheet_(空いているセルだけ埋める)とは別にしてある。上書きした銘柄×日の数を返す
+ */
+function usOverwriteSheet_(sheet, data, dayFilter) {
+  const ym = parseUsMonthSheetName_(sheet.getName());
+  if (!ym) return 0;
+  const blocks = readUsStockBlocks_(sheet);
+  if (blocks.length === 0) return 0;
+  const days = new Date(ym.year, ym.month, 0).getDate();
+  const firstCol = blocks[0].col, lastCol = blocks[blocks.length - 1].col + STOCK_COL_WIDTH - 1;
+  const range = sheet.getRange(CLOSE_FIRST_ROW, firstCol, days, lastCol - firstCol + 1);
+  const values = range.getValues();
+  let written = 0;
+  for (let d = 1; d <= days; d++) {
+    const date = new Date(ym.year, ym.month - 1, d);
+    if (isUsMarketHoliday_(date) || !dayFilter(date)) continue;
+    const key = usDateKey_(ym.year, ym.month, d);
+    blocks.forEach(b => {
+      const v = data[b.code] && data[b.code][key];
+      if (!v) return;
+      const row = values[d - 1], c = b.col - firstCol;
+      row[c] = v.close;
+      row[c + 1] = v.change;
+      row[c + 2] = v.value;
+      written++;
+    });
+  }
+  if (written > 0) range.setValues(values);
+  return written;
+}
+
+// ---- データベース(US DB・US 代金) ----
+
+/** US DB・US 代金。無ければ作る(US DB は DB の、US 代金は US DB のすぐ右。非表示) */
+function getUsDbSheet_(ss, name) {
+  let sheet = ss.getSheetByName(name);
+  if (sheet) return sheet;
+  if (name === US_VALUE_DB_SHEET_NAME) getUsDbSheet_(ss, US_DB_SHEET_NAME); // 並びを決めるため、先に US DB を作る
+  const anchor = ss.getSheetByName(name === US_DB_SHEET_NAME ? DB_SHEET_NAME : US_DB_SHEET_NAME);
+  sheet = anchor ? ss.insertSheet(name, anchor.getIndex()) : ss.insertSheet(name);
+  sheet.getRange(1, 1).setValue('日付');
+  sheet.getRange('A:A').setNumberFormat('yyyy/MM/dd');
+  sheet.setFrozenRows(1);
+  sheet.setFrozenColumns(1);
+  fitSheetToMargin_(sheet, 1, 1); // 作ったばかりのシート(1000行×26列)を、使う分+余白に縮める(書くときに足す)
+  sheet.hideSheet();
+  return sheet;
+}
+
+/** US DB・US 代金のティッカーの列。無ければ右端に足す(同じティッカーが2列あれば、いちばん左) */
+function usDbEnsureColumn_(sheet, code) {
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const map = databaseColumnMap_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  if (map[code]) return map[code];
+  ensureSheetSize_(sheet, 0, lastCol + 1);
+  sheet.getRange(1, lastCol + 1).setValue(code);
+  return lastCol + 1;
+}
+
+function usDbKeyOf_(date) {
+  return Utilities.formatDate(date, 'Asia/Tokyo', 'yyyy-MM-dd');
+}
+
+function usDateFromKey_(key) {
+  const p = key.split('-').map(Number);
+  return new Date(p[0], p[1] - 1, p[2]);
+}
+
+/**
+ * usFetchDaily_ の data を US DB(終値)と US 代金(売買代金)に書く(同じ日・銘柄は上書き)。
+ * keyFilter('yyyy-MM-dd') が false の日は書かない(省略で全部)。書いた日の数を返す
+ */
+function usDbWrite_(ss, data, keyFilter) {
+  const written = usDbWriteField_(getUsDbSheet_(ss, US_DB_SHEET_NAME), data, 'close', keyFilter);
+  usDbWriteField_(getUsDbSheet_(ss, US_VALUE_DB_SHEET_NAME), data, 'value', keyFilter);
+  return written;
+}
+
+function usDbWriteField_(sheet, data, field, keyFilter) {
+  const codes = Object.keys(data);
+  const byKey = {}; // {日: {ティッカー: 値}}
+  codes.forEach(code => Object.keys(data[code]).forEach(key => {
+    if (keyFilter && !keyFilter(key)) return;
+    (byKey[key] = byKey[key] || {})[code] = data[code][key][field];
+  }));
+  const keys = Object.keys(byKey).sort();
+  if (keys.length === 0) return 0;
+
+  const lastRow = sheet.getLastRow();
+  let lastCol = Math.max(sheet.getLastColumn(), 1);
+  const colMap = databaseColumnMap_(sheet.getRange(1, 1, 1, lastCol).getValues()[0]);
+  const newCodes = codes.filter(c => !colMap[c]);
+  if (newCodes.length > 0) {
+    ensureSheetSize_(sheet, 0, lastCol + newCodes.length);
+    sheet.getRange(1, lastCol + 1, 1, newCodes.length).setValues([newCodes]);
+    newCodes.forEach((c, i) => { colMap[c] = lastCol + 1 + i; });
+    lastCol += newCodes.length;
+  }
+
+  const existing = lastRow >= 2
+    ? sheet.getRange(2, 1, lastRow - 1, 1).getValues().map(r => (r[0] instanceof Date ? usDbKeyOf_(r[0]) : null))
+    : [];
+  const rowOf = {};
+  let maxExisting = '';
+  existing.forEach((k, i) => { if (k) { rowOf[k] = i + 2; if (k > maxExisting) maxExisting = k; } });
+  const newKeys = keys.filter(k => !rowOf[k]);
+
+  if (newKeys.length > 0 && newKeys[0] < maxExisting) {
+    // 今ある日より前の日を足すとき(古い履歴のある銘柄を足したときなど)は、全体を読んで日付順に書き直す
+    const all = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    const rows = {};
+    all.forEach((r, i) => { if (existing[i]) rows[existing[i]] = r; });
+    newKeys.forEach(k => { const r = new Array(lastCol).fill(''); r[0] = usDateFromKey_(k); rows[k] = r; });
+    keys.forEach(k => Object.keys(byKey[k]).forEach(code => { rows[k][colMap[code] - 1] = byKey[k][code]; }));
+    const sorted = Object.keys(rows).sort().map(k => rows[k]);
+    ensureSheetSize_(sheet, sorted.length + 1, 0);
+    sheet.getRange(2, 1, sorted.length, lastCol).setValues(sorted);
+    if (lastRow - 1 > sorted.length) sheet.getRange(sorted.length + 2, 1, lastRow - 1 - sorted.length, lastCol).clearContent(); // 日付でない行のぶん
+    return keys.length;
+  }
+
+  // 新しい日は下に足し、書く日の行の範囲だけを読み書きする
+  if (newKeys.length > 0) {
+    const next = Math.max(lastRow, 1) + 1;
+    ensureSheetSize_(sheet, next + newKeys.length - 1, 0);
+    sheet.getRange(next, 1, newKeys.length, 1).setValues(newKeys.map(k => [usDateFromKey_(k)]));
+    newKeys.forEach((k, i) => { rowOf[k] = next + i; });
+  }
+  let minRow = Infinity, maxRow = 0;
+  keys.forEach(k => { minRow = Math.min(minRow, rowOf[k]); maxRow = Math.max(maxRow, rowOf[k]); });
+  const range = sheet.getRange(minRow, 1, maxRow - minRow + 1, lastCol);
+  const values = range.getValues();
+  keys.forEach(k => Object.keys(byKey[k]).forEach(code => { values[rowOf[k] - minRow][colMap[code] - 1] = byKey[k][code]; }));
+  range.setValues(values);
+  return keys.length;
+}
+
+/** US DB・US 代金の1銘柄の履歴 [{date, value}](古い順。数値の日だけ) */
+function usDbSeries_(ss, sheetName, code) {
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const col = databaseColumnMap_(sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0])[code];
+  if (!col) return [];
+  const n = sheet.getLastRow() - 1;
+  const dates = sheet.getRange(2, 1, n, 1).getValues(), vals = sheet.getRange(2, col, n, 1).getValues();
+  const points = [];
+  dates.forEach((d, i) => { if (d[0] instanceof Date && typeof vals[i][0] === 'number') points.push({ date: d[0], value: vals[i][0] }); });
+  points.sort((a, b) => a.date - b.date);
+  return points;
+}
+
+/** 4行目のスパークライン(日本株と同じ: US DB の直近 CHART_DISPLAY_MONTHS か月、青の線) */
+function usSparklineFormula_(dbColLetter) {
+  const ref = "'" + US_DB_SHEET_NAME + "'!";
+  return '=IFERROR(SPARKLINE(FILTER(' + ref + '$' + dbColLetter + '$2:$' + dbColLetter
+    + ', ' + ref + '$A$2:$A>=EDATE(TODAY(),-' + CHART_DISPLAY_MONTHS + ')), '
+    + '{"charttype","line";"color","#4285f4";"empty","ignore"}),"")';
+}
+
+/** 1枚の米株シート(テンプレートも)の4行目のスパークラインを、US DB を見る式にそろえる。書き直したセルの数を返す */
+function usRebuildSparklines_(sheet, dbSheet) {
+  const blocks = readUsStockBlocks_(sheet);
+  if (blocks.length === 0) return 0;
+  const formulas = new Array(blocks[blocks.length - 1].col - US_STOCK_START_COL + 1).fill('');
+  blocks.forEach(b => { formulas[b.col - US_STOCK_START_COL] = usSparklineFormula_(columnToLetter(usDbEnsureColumn_(dbSheet, b.code))); });
+  return writeSparklineRow_(sheet, US_STOCK_START_COL, formulas);
+}
+
+/**
  * 時間主導トリガー(毎朝7時台): 終値がそろった最後の米国の取引日までの、直近 US_LOOKBACK_DAYS 日の空いているところを埋める。
  * その月のシートが無ければテンプレートから作る(前の月のシートは、あるときだけ埋める)。
  */
@@ -316,6 +516,8 @@ function updateUsDailyClose() {
     if (monthEnd < from || monthStart > last) return;
     filled += usFillSheet_(sheet, fetched.data, inWindow);
   });
+  const lastKey = usDbKeyOf_(last);
+  usDbWrite_(ss, fetched.data, key => key <= lastKey); // US DB・US 代金は、取れた日(1か月分)を上書きする
   let message = '米国株: ' + Utilities.formatDate(last, 'Asia/Tokyo', 'M/d') + '(米国)までの終値を' + filled + '件入れました';
   if (fetched.failed.length > 0) message += '(取得できなかった銘柄: ' + fetched.failed.join(', ') + ')';
   Logger.log(message);
@@ -349,11 +551,138 @@ function createUsPastSheets() {
     const fetched = usFetchDaily_(codes, US_HISTORY_RANGE);
     let filled = 0;
     listUsMonthSheets_(ss).forEach(sheet => { filled += usFillSheet_(sheet, fetched.data, date => date <= last); });
+    const lastKey = usDbKeyOf_(last);
+    usDbWrite_(ss, fetched.data, key => key <= lastKey);
     let message = '米国株: ' + (created.length > 0 ? created.join('・') + 'を作りました。' : '作るシートはありませんでした。')
       + '終値を' + filled + '件入れました';
     if (fetched.failed.length > 0) message += '(取得できなかった銘柄: ' + fetched.failed.join(', ') + ')';
     return message;
   });
+}
+
+/**
+ * 「データ修正 → 米国株のデータベースを作り直す」: TP US の全銘柄の直近 DB_BACKFILL_YEARS 年(3年)の日足を取り直して US DB・US 代金に入れ
+ * (同じ日・銘柄は上書き)、TP US と米株のシートの全部のスパークラインを US DB を見る式にそろえる。何度実行してもよい
+ */
+function buildUsDatabase() {
+  return withStockColumnLock_('米国株のデータベースを作る', () => {
+    const ss = getMainSpreadsheet();
+    const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
+    const codes = template ? readUsStockBlocks_(template).map(b => b.code) : [];
+    if (codes.length === 0) return '米国株: 銘柄がありません(「新規銘柄を追加」の「米国株」タブから足してください)';
+    const last = usLastCompletedSession_(new Date()), lastKey = usDbKeyOf_(last);
+    const fetched = usFetchDaily_(codes, US_DB_HISTORY_RANGE), firstKey = usDbFirstKey_();
+    usDbWrite_(ss, fetched.data, key => key >= firstKey && key <= lastKey);
+    const db = getUsDbSheet_(ss, US_DB_SHEET_NAME);
+    const sheets = [template].concat(listUsMonthSheets_(ss));
+    let cells = 0;
+    sheets.forEach(sheet => { cells += usRebuildSparklines_(sheet, db); });
+    const firstDate = db.getLastRow() >= 2 ? db.getRange(2, 1).getValue() : null;
+    let message = '米国株: ' + Object.keys(fetched.data).length + '銘柄の終値・売買代金を US DB・US 代金に入れました('
+      + (firstDate instanceof Date ? Utilities.formatDate(firstDate, 'Asia/Tokyo', 'yyyy/M/d') + '〜、' : '') + (db.getLastRow() - 1) + '日分)。'
+      + 'スパークラインを' + sheets.length + '枚のシートで確かめました(' + cells + 'セルを書き直し)';
+    if (fetched.failed.length > 0) message += '(取得できなかった銘柄: ' + fetched.failed.join(', ') + ')';
+    return message;
+  });
+}
+
+/** 今日から from までさかのぼれる Yahoo の range */
+function usRangeCovering_(from) {
+  const days = (new Date() - from) / 86400000;
+  const ranges = [[25, '1mo'], [85, '3mo'], [175, '6mo'], [360, '1y'], [725, '2y'], [1820, '5y'], [3640, '10y']];
+  const hit = ranges.find(r => days <= r[0]);
+  return hit ? hit[1] : 'max';
+}
+
+/**
+ * 日付入力(UpdateCloseDialog の「米国株」)から: 開始日〜終了日(米国の日付)の米株のシートの値を取り直して上書きし、
+ * US DB・US 代金にも入れる。休場日は飛ばす。シートが無い月は作らずに知らせる。'yyyy-MM-dd' で受け取る
+ */
+function updateUsCloseForDateRange(startDateStr, endDateStr) {
+  const start = parseDateStr_(startDateStr), end = parseDateStr_(endDateStr || startDateStr);
+  if (end < start) throw new Error('終了日は開始日より後にしてください');
+  const ss = getMainSpreadsheet();
+  const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
+  const codes = template ? readUsStockBlocks_(template).map(b => b.code) : [];
+  if (codes.length === 0) return '米国株: 銘柄がありません(「新規銘柄を追加」の「米国株」タブから足してください)';
+  const last = usLastCompletedSession_(new Date());
+  const to = end > last ? last : end;
+  const fmt = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy/M/d');
+  if (to < start) return '米国株: ' + fmt(start) + ' の終値はまだそろっていません(終値がそろっている最後の日は ' + fmt(last) + ')';
+
+  // 前日比のため、開始日の少し前から取る
+  const fetched = usFetchDaily_(codes, usRangeCovering_(new Date(start.getFullYear(), start.getMonth(), start.getDate() - 10)));
+  const inRange = date => date >= start && date <= to;
+  let written = 0;
+  const missing = [];
+  for (let y = start.getFullYear(), m = start.getMonth() + 1; y * 12 + m <= to.getFullYear() * 12 + to.getMonth() + 1; m === 12 ? (y++, m = 1) : m++) {
+    const sheet = getUsMonthSheet_(ss, y, m, false);
+    if (!sheet) { missing.push(usMonthSheetName_(y, m)); continue; }
+    written += usOverwriteSheet_(sheet, fetched.data, inRange);
+  }
+  const startKey = usDbKeyOf_(start), toKey = usDbKeyOf_(to);
+  usDbWrite_(ss, fetched.data, key => key >= startKey && key <= toKey);
+  let message = '米国株: ' + fmt(start) + (toKey !== startKey ? '〜' + fmt(to) : '') + '(米国)の終値を' + written + '件入れ直しました';
+  if (missing.length > 0) message += '\nシートが無い月: ' + missing.join('・') + '(「データ修正 → 米国株の過去のシートを作る」で作れます)';
+  if (to < end) message += '\n' + fmt(to) + ' より後は、まだ終値がそろっていません';
+  if (fetched.failed.length > 0) message += '\n取得できなかった銘柄: ' + fetched.failed.join(', ');
+  return message;
+}
+
+/** UpdateCloseDialog(米国株)から */
+function runUpdateUsCloseForDateFromDialog(startDateStr, endDateStr) {
+  if (!startDateStr) throw new Error('日付を入力してください');
+  return updateUsCloseForDateRange(startDateStr, endDateStr || startDateStr);
+}
+
+// ---- チャート ----
+
+/** 米株のシートで、選んだ銘柄のチャート(ChartDialog)を開く(ボタンの showChartForActiveCell から) */
+function showUsChartForSheet_(sheet) {
+  const col = sheet.getActiveCell().getColumn();
+  if (col < US_STOCK_START_COL) {
+    SpreadsheetApp.getUi().alert('銘柄のデータ列を選択した状態でボタンを押してください。');
+    return;
+  }
+  const baseCol = Math.floor((col - US_STOCK_START_COL) / STOCK_COL_WIDTH) * STOCK_COL_WIDTH + US_STOCK_START_COL;
+  const head = sheet.getRange(2, baseCol, 2, 1).getValues(); // 2行目=ティッカー、3行目=銘柄名
+  const code = String(head[0][0] || '');
+  if (!code) {
+    SpreadsheetApp.getUi().alert('選択した列にティッカーが見つかりません。');
+    return;
+  }
+  renderChartDialog_('us', code, CHART_DISPLAY_MONTHS * 30, chartTitleText_(code, String(head[1][0] || '')));
+}
+
+/**
+ * 米国株のチャートの bundle(bandsモード)。上段: 終値(ドル)・25日移動平均、下段: 売買代金(百万ドル)の棒(指数は無し)。
+ * US DB・US 代金を読む
+ */
+function buildUsChartBundle_(code, periodDays) {
+  const ss = getMainSpreadsheet();
+  const isIndex = isUsIndexCode_(code);
+  const closes = usDbSeries_(ss, US_DB_SHEET_NAME, code);
+  if (closes.length === 0) throw new Error(code + ' の終値が US DB にありません(「データ修正 → 米国株のデータベースを作り直す」を実行してください)');
+  const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
+  const block = template ? readUsStockBlocks_(template).find(b => b.code === code) : null;
+  const specs = [{ points: closes, prefix: 'close', rateDecimals: 2 }];
+  const values = isIndex ? [] : usDbSeries_(ss, US_VALUE_DB_SHEET_NAME, code);
+  const axes = [{ band: values.length > 0 ? [0.36, 0.98] : [0.03, 0.98], color: '#4285f4', position: 'left', format: '#,##0.##' }];
+  const series = [{ axisIndex: 0, key: 'closeValue', maKey: 'closeMa', changeKey: 'closeChange', rateKey: 'closeRate',
+    color: '#4285f4', maColor: '#ea4335', label: '終値', unit: isIndex ? '' : 'ドル' }];
+  if (values.length > 0) {
+    specs.push({ points: values, prefix: 'value', rateDecimals: 2 });
+    axes.push({ band: [0.03, 0.30], color: '#5f6368', position: 'right', format: '#,##0', zeroBased: true });
+    series.push({ axisIndex: 1, key: 'valueValue', type: 'bars', color: '#9aa0a6', label: '売買代金', unit: '百万ドル' });
+  }
+  return {
+    mode: 'bands',
+    titleText: chartTitleText_(code, block ? block.name : ''),
+    note: isIndex ? '' : (values.length > 0 ? '' : '売買代金のデータがまだありません。'),
+    rows: filterMergedRowsByPeriod_(mergeSeriesForBandsChart_(specs), periodDays),
+    axes: axes,
+    series: series
+  };
 }
 
 // ---- メニュー ----
@@ -383,13 +712,19 @@ function addUsStockFromDialog(ticker) {
     const ss = getMainSpreadsheet();
     const template = getUsTemplateSheet_(ss);
     if (readUsStockBlocks_(template).some(b => b.code === code)) return { code: code, name: name, message: code + '(' + name + ')はもう入っています' };
+    const last = usLastCompletedSession_(new Date()), lastKey = usDbKeyOf_(last);
+    const fetched = usFetchDaily_([code], US_DB_HISTORY_RANGE); // US DB・US 代金(直近3年)に入れ、過去のシートも埋める
+    const firstKey = usDbFirstKey_();
+    usDbWrite_(ss, fetched.data, key => key >= firstKey && key <= lastKey); // スパークラインが US DB を見るので、列を先に作る
     usAddStockBlock_(template, code, name);
-    const last = usLastCompletedSession_(new Date());
+    if (isUsIndexCode_(code)) usReorderSheet_(template, []); // 指数は左端へ
     getUsMonthSheet_(ss, last.getFullYear(), last.getMonth() + 1, true); // 今月のシートが無ければ作る(テンプレートから作るので、足した銘柄も入る)
-    const fetched = usFetchDaily_([code], US_HISTORY_RANGE); // 過去のシートも埋める
     let filled = 0;
     listUsMonthSheets_(ss).forEach(sheet => {
-      if (!readUsStockBlocks_(sheet).some(b => b.code === code)) usAddStockBlock_(sheet, code, name);
+      if (!readUsStockBlocks_(sheet).some(b => b.code === code)) {
+        usAddStockBlock_(sheet, code, name);
+        if (isUsIndexCode_(code)) usReorderSheet_(sheet, []);
+      }
       filled += usFillSheet_(sheet, fetched.data, date => date <= last, code);
     });
     return { code: code, name: name, message: code + '(' + name + ')を追加しました。終値を' + filled + '日分入れました' };
@@ -448,8 +783,9 @@ function usReorderSheet_(sheet, order) {
     }
   });
   const now = blocks.map(b => b.code);
-  const wanted = order.filter(c => now.indexOf(c) !== -1);
-  now.forEach(c => { if (wanted.indexOf(c) === -1) wanted.push(c); });
+  const listed = order.filter(c => now.indexOf(c) !== -1);
+  now.forEach(c => { if (listed.indexOf(c) === -1) listed.push(c); });
+  const wanted = listed.filter(c => isUsIndexCode_(c)).concat(listed.filter(c => !isUsIndexCode_(c))); // 指数はいつも左端
   if (wanted.join('\n') === now.join('\n')) return false;
   // 左から順に、その位置に来る銘柄を動かす(動かすのはいつも左向き)
   wanted.forEach((code, i) => {
@@ -473,4 +809,9 @@ function runUpdateUsDailyCloseFromMenu() {
 /** 「データ修正 → 米国株の過去のシートを作る」 */
 function runCreateUsPastSheetsFromMenu() {
   runLibFromMenu_(createUsPastSheets, '米国株の過去のシートを作りました', '米国株の過去のシートを作れませんでした');
+}
+
+/** 「データ修正 → 米国株のデータベースを作り直す」 */
+function runBuildUsDatabaseFromMenu() {
+  runLibFromMenu_(buildUsDatabase, '米国株のデータベースを作りました', '米国株のデータベースを作れませんでした');
 }

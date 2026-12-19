@@ -324,10 +324,10 @@ function addStockColumnToSheet(sheet, code, name, industry, options) {
   }
   const newCol = lastUsedCol + STOCK_COL_WIDTH;
   const currentMaxCols = sheet.getMaxColumns();
-  const requiredMinCols = newCol + STOCK_COL_WIDTH - 1;
 
-  if (currentMaxCols < requiredMinCols) {
-    sheet.insertColumnsAfter(currentMaxCols, requiredMinCols - currentMaxCols + (10 * STOCK_COL_WIDTH));
+  // 右の余白(SHEET_MARGIN_COLS 列)を先にそろえてから、新しい銘柄の3列を差し込む(差し込んでも余白の列数は変わらない)
+  if (currentMaxCols < newCol - 1 + SHEET_MARGIN_COLS) {
+    sheet.insertColumnsAfter(currentMaxCols, newCol - 1 + SHEET_MARGIN_COLS - currentMaxCols);
   }
   sheet.insertColumnsBefore(newCol, STOCK_COL_WIDTH);
 
@@ -436,10 +436,11 @@ function normalizeBufferColumns(sheet) {
   for (let col = STOCK_START_COL; col <= lastCol; col += STOCK_COL_WIDTH) {
     if (codeRow[col - 1]) lastUsedCol = col;
   }
-  const desiredMinCols = lastUsedCol + STOCK_COL_WIDTH * 10;
+  // 最後の銘柄(とその右に何か入っていればそこ)の右に、余白を SHEET_MARGIN_COLS 列だけ置く
+  const desiredCols = Math.max(lastUsedCol + STOCK_COL_WIDTH - 1, lastCol) + SHEET_MARGIN_COLS;
   const currentMaxCols = sheet.getMaxColumns();
-  if (currentMaxCols < desiredMinCols) sheet.insertColumnsAfter(currentMaxCols, desiredMinCols - currentMaxCols);
-  else if (currentMaxCols > desiredMinCols + STOCK_COL_WIDTH * 10) sheet.deleteColumns(desiredMinCols + 1, currentMaxCols - desiredMinCols);
+  if (currentMaxCols < desiredCols) sheet.insertColumnsAfter(currentMaxCols, desiredCols - currentMaxCols);
+  else if (currentMaxCols > desiredCols) sheet.deleteColumns(desiredCols + 1, currentMaxCols - desiredCols);
 }
 
 /**

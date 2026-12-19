@@ -160,7 +160,7 @@
         document.getElementById('tabJp').classList.toggle('active', m === 'jp');
         document.getElementById('tabUs').classList.toggle('active', m === 'us');
         document.getElementById('codeLabel').textContent = m === 'us' ? 'ティッカー' : '銘柄コード';
-        document.getElementById('code').placeholder = m === 'us' ? '例: NVDA、AAPL、BRK.B' : '例: 7203(日経平均は N225)';
+        document.getElementById('code').placeholder = m === 'us' ? '例: NVDA、AAPL、BRK.B(NASDAQ総合は IXIC)' : '例: 7203(日経平均は N225)';
         document.getElementById('nameArea').style.display = m === 'us' ? 'none' : 'block';
         document.getElementById('usNote').style.display = m === 'us' ? 'block' : 'none';
         document.getElementById('errorMsg').style.display = 'none';
@@ -180,9 +180,9 @@
         }
       }
 
-      /** 米国株のティッカーを、サーバーと同じ形にそろえる(大文字、BRK.B → BRK-B) */
+      /** 米国株のティッカーを、サーバーと同じ形にそろえる(大文字、BRK.B → BRK-B、^IXIC → IXIC) */
       function normalizeTicker(text) {
-        return String(text).trim().toUpperCase().replace(/\./g, '-');
+        return String(text).trim().toUpperCase().replace(/^\^/, '').replace(/\./g, '-');
       }
 
       // 登録済みの銘柄 {銘柄コード(大文字): 銘柄名}。ダイアログを開いたときに当月シートから一度だけ読み込み、

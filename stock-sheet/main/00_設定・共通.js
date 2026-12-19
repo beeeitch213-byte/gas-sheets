@@ -13,7 +13,7 @@
  *   07_空売り集計      空売り集計シート
  *   08_投資部門別      投資部門別売買状況(T/V DB シート)
  *   09_チャート        ボタンチャート(ChartDialog)用のデータ組み立て
- *   10_決算情報        決算情報取得銘柄(決算評価のチャットの担当)
+ *   10_決算情報        決算情報取得銘柄(決算予定のチャットの担当)
  *   11_過去シート連動  過去の月次シートを当月の銘柄・並び順に合わせる
  *   12_プログラム売買  プログラム売買・裁定取引(プログラムシート)
  *   13_米国株          米国株の月次シート(US 12/26 など)
@@ -126,6 +126,56 @@ const MARKET_VALUE_ITEMS = [
 const HOLIDAY_LABEL = '休'; // 以前は休場日のセルにこの文字を入れていた(今は塗るだけ)。古いシートの判定にだけ使う
 
 const HOLIDAY_COLOR = '#999999';
+
+// ==== シートの大きさ(セルの数を抑える) ====
+// ファイル全体のセルの数には上限(空のセルも数える)があるので、どのシートも、使っている最後の行・列の外側に
+// SHEET_MARGIN_ROWS 行・SHEET_MARGIN_COLS 列の余白だけを置く。足りなくなったら、書く前に使う分を足して余白を保つ
+// (ensureSheetSize_)。余白より大きくなったシートは「データ修正 → 使っていない行・列を消す」で縮める(fitSheetToMargin_)
+const SHEET_MARGIN_ROWS = 5;
+
+const SHEET_MARGIN_COLS = 5;
+
+const JP_SHEET_LAST_ROW = 70; // 日本株の月次シート・TP JP の最後の行(70行目=信用残の下の見出し)
+
+const US_SHEET_LAST_ROW = 36; // 米株の月次シート・TP US の最後の行(36行目=31日)
+
+/** needRow 行目・needCol 列目まで書く前に呼ぶ。その外側に余白(5行・5列)が残るように行・列を足す(0 はその向きを見ない) */
+function ensureSheetSize_(sheet, needRow, needCol) {
+  if (needRow) {
+    const rows = needRow + SHEET_MARGIN_ROWS, maxRows = sheet.getMaxRows();
+    if (maxRows < rows) sheet.insertRowsAfter(maxRows, rows - maxRows);
+  }
+  if (needCol) {
+    const cols = needCol + SHEET_MARGIN_COLS, maxCols = sheet.getMaxColumns();
+    if (maxCols < cols) sheet.insertColumnsAfter(maxCols, cols - maxCols);
+  }
+}
+
+/** 使っている最後の行・列 {row, col}。値・式のほか、ボタン(図形)・画像・グラフの位置と固定した行・列も入れる */
+function sheetLastUsed_(sheet) {
+  let row = Math.max(sheet.getLastRow(), sheet.getFrozenRows()), col = Math.max(sheet.getLastColumn(), sheet.getFrozenColumns());
+  const take = (r, c) => { if (r > row) row = r; if (c > col) col = c; };
+  sheet.getDrawings().forEach(d => { const ci = d.getContainerInfo(); take(ci.getAnchorRow(), ci.getAnchorColumn()); });
+  sheet.getImages().forEach(im => { const a = im.getAnchorCell(); take(a.getRow(), a.getColumn()); });
+  sheet.getCharts().forEach(ch => { const ci = ch.getContainerInfo(); take(ci.getAnchorRow(), ci.getAnchorColumn()); });
+  return { row: row, col: col };
+}
+
+/**
+ * シートを「使っている最後の行・列 + 余白(5行・5列)」の大きさにする(多ければ消し、少なければ足す)。
+ * minLastRow・minLastCol: 空でも残す最後の行・列。減ったセルの数(増えたら負)を返す
+ */
+function fitSheetToMargin_(sheet, minLastRow, minLastCol) {
+  const used = sheetLastUsed_(sheet);
+  const rows = Math.max(used.row, minLastRow || 1) + SHEET_MARGIN_ROWS;
+  const cols = Math.max(used.col, minLastCol || 1) + SHEET_MARGIN_COLS;
+  const maxRows = sheet.getMaxRows(), maxCols = sheet.getMaxColumns();
+  if (maxRows > rows) sheet.deleteRows(rows + 1, maxRows - rows);
+  else if (maxRows < rows) sheet.insertRowsAfter(maxRows, rows - maxRows);
+  if (maxCols > cols) sheet.deleteColumns(cols + 1, maxCols - cols);
+  else if (maxCols < cols) sheet.insertColumnsAfter(maxCols, cols - maxCols);
+  return maxRows * maxCols - rows * cols;
+}
 
 // 1回の実行の中では同じスプレッドシートを何度も開き直さないよう、最初に開いたものを使い回す
 let mainSpreadsheetCache_ = null;

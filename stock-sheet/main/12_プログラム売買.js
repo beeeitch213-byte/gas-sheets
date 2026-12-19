@@ -17,6 +17,10 @@
 
 const PROGRAM_SHEET_NAME = 'プログラム';
 
+const PROGRAM_SUMMARY_SHEET_NAME = 'プログラム要約'; // 数式だけのタブ(需給レポートが読む)
+
+const PROGRAM_SUMMARY_FIXED_ROWS = 21; // プログラム要約の、行数が決まっている表(見出し+直近20回)の最後の行
+
 const PROGRAM_JPX_ORIGIN = 'https://www.jpx.co.jp';
 
 const PROGRAM_DAILY_PAGE_URL = 'https://www.jpx.co.jp/markets/statistics-equities/program/index.html';
@@ -388,8 +392,10 @@ function programWriteSheet_(sheet, records, brokerNames) {
   const rows = list.length * 2;
   if (rows === 0) return;
   const lastRow = PROGRAM_FIRST_ROW + rows - 1;
-  if (sheet.getMaxRows() < lastRow) sheet.insertRowsAfter(sheet.getMaxRows(), lastRow - sheet.getMaxRows());
-  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  ensureSheetSize_(sheet, lastRow, width); // 余白(5行・5列)を残して足す
+  // プログラム要約の証券会社ごとの表は、証券会社1社=1行(見出しの下)で下に伸びるので、行が足りなければ足す
+  const summary = sheet.getParent().getSheetByName(PROGRAM_SUMMARY_SHEET_NAME);
+  if (summary) ensureSheetSize_(summary, Math.max(PROGRAM_SUMMARY_FIXED_ROWS, 1 + brokerNames.length), 0);
 
   // 見出し(証券会社)。新しく足した証券会社の列は、H・I列(最初の証券会社)の書式をまねる
   const nameRow = [], headRow = [];

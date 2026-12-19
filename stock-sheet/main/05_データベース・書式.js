@@ -9,6 +9,7 @@ function getOrCreateDatabaseSheet() {
     dbSheet.getRange(1, 1).setValue('日付');
     dbSheet.setFrozenRows(1);
     dbSheet.setFrozenColumns(1);
+    fitSheetToMargin_(dbSheet, 1, 1); // 作ったばかりのシート(1000行×26列)を、使う分+余白に縮める
     PropertiesService.getScriptProperties().deleteProperty(BACKFILL_PROGRESS_KEY);
   }
   return dbSheet;
@@ -20,6 +21,7 @@ function getOrCreateDatabaseColumn(dbSheet, code) {
   for (let col = 2; col <= lastCol; col++) {
     if (String(headerRow[col - 1]) === String(code)) return col;
   }
+  ensureSheetSize_(dbSheet, 0, lastCol + 1);
   dbSheet.getRange(1, lastCol + 1).setValue(code);
   return lastCol + 1;
 }
@@ -117,6 +119,7 @@ function writeClosesToDatabaseForDate(date, priceMap, dbIndex) {
 
   const newCodes = codes.filter(c => !colMap[c]);
   if (newCodes.length > 0) {
+    ensureSheetSize_(dbSheet, 0, lastCol + newCodes.length);
     dbSheet.getRange(1, lastCol + 1, 1, newCodes.length).setValues([newCodes]);
     newCodes.forEach((c, i) => { colMap[c] = lastCol + 1 + i; });
     lastCol += newCodes.length;
@@ -130,6 +133,7 @@ function writeClosesToDatabaseForDate(date, priceMap, dbIndex) {
   } else {
     // 新しい日付の行は空なので、読み込まずに日付だけ入れた行を作る
     targetRow = Math.max(idx.lastRow, 1) + 1;
+    ensureSheetSize_(dbSheet, targetRow, 0);
     rowValues = new Array(lastCol).fill('');
     rowValues[0] = date;
   }
@@ -176,6 +180,7 @@ function writeClosesToDatabaseBulk(code, dataMap) {
   });
 
   if (newDateRows.length > 0) {
+    ensureSheetSize_(dbSheet, newDateRows[newDateRows.length - 1].row, 0);
     dbSheet.getRange(newDateRows[0].row, 1, newDateRows.length, 1).setValues(newDateRows.map(r => [r.date]));
     sortDatabaseByDate(dbSheet);
   }
@@ -307,6 +312,36 @@ function reapplyFormatFromTemplateToSheet(sheet, templateSheet) {
   blocks.forEach(b => {
     applyRows(CLOSE_FIRST_ROW, b.col, b.width, templateSheet.getRange(CLOSE_FIRST_ROW, b.srcCol, 1, b.width));
     applyRows(MARGIN_FIRST_ROW, b.col, b.width, templateSheet.getRange(MARGIN_FIRST_ROW, b.srcCol, 1, b.width));
+  });
+}
+
+/**
+ * 「データ修正 → 使っていない行・列を消す」: ファイルの全部のシートを「使っている最後の行・列 + 余白(5行・5列)」にそろえる。
+ * 値・式・ボタン(図形)・画像・グラフのある行・列は消さない。日本株の月次シートと TP JP は70行目(信用残の下の見出し)まで、
+ * 米株の月次シートと TP US は36行目(31日)までは空でも残す。何度実行してもよい
+ */
+function trimAllSheetsToMargin() {
+  return withStockColumnLock_('使っていない行・列を消す', () => {
+    const ss = getMainSpreadsheet();
+    const cellsOf = () => ss.getSheets().reduce((n, s) => n + s.getMaxRows() * s.getMaxColumns(), 0);
+    const before = cellsOf();
+    const changed = [], skipped = [];
+    ss.getSheets().forEach(sheet => {
+      const name = sheet.getName();
+      const minRow = (name === TEMPLATE_SHEET_NAME || parseYearMonthFromSheetName(name)) ? JP_SHEET_LAST_ROW
+        : (name === US_TEMPLATE_SHEET_NAME || parseUsMonthSheetName_(name)) ? US_SHEET_LAST_ROW : 1;
+      try {
+        const size = sheet.getMaxRows() + '行×' + sheet.getMaxColumns() + '列';
+        if (fitSheetToMargin_(sheet, minRow, 1) !== 0) changed.push(name + ' ' + size + '→' + sheet.getMaxRows() + '行×' + sheet.getMaxColumns() + '列');
+      } catch (e) {
+        skipped.push(name + '(' + e.message + ')');
+      }
+    });
+    const man = n => (Math.round(n / 1000) / 10).toLocaleString() + '万';
+    let message = 'セルの数: 約' + man(before) + ' → 約' + man(cellsOf()) + '\n'
+      + (changed.length > 0 ? '大きさを変えたシート: ' + changed.join('、') : '大きさを変えるシートはありませんでした');
+    if (skipped.length > 0) message += '\n変えられなかったシート: ' + skipped.join('、');
+    return message;
   });
 }
 
