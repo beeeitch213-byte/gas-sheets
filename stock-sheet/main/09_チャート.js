@@ -2,8 +2,13 @@
 function showChartForActiveCell() {
   const sheet = SpreadsheetApp.getActiveSheet();
 
-  if (sheet.getName() === TEMPLATE_SHEET_NAME || sheet.getName() === DB_SHEET_NAME) {
+  const sheetName = sheet.getName();
+  if ([TEMPLATE_SHEET_NAME, DB_SHEET_NAME, US_TEMPLATE_SHEET_NAME, US_DB_SHEET_NAME, US_VALUE_DB_SHEET_NAME].indexOf(sheetName) !== -1) {
     SpreadsheetApp.getUi().alert('このシートでは実行できません。当月シートで実行してください。');
+    return;
+  }
+  if (parseUsMonthSheetName_(sheetName)) { // 米株のシート(US 12/26 など)は C列から3列単位(13_米国株)
+    showUsChartForSheet_(sheet);
     return;
   }
 
@@ -436,8 +441,8 @@ function renderChartDialog_(seriesKind, seriesId, initialPeriodDays, titleText) 
   template.seriesId = String(seriesId);
   template.initialPeriodDays = initialPeriodDays;
 
-  // 終値ボタン(bandsモード)は画面いっぱいに近い高さで開く(表示が窮屈な場合はCHART_DIALOG_HEIGHTを調整)
-  const height = seriesKind === 'stock' ? CHART_DIALOG_HEIGHT : 530;
+  // 終値ボタン(bandsモード。米国株も)は画面いっぱいに近い高さで開く(表示が窮屈な場合はCHART_DIALOG_HEIGHTを調整)
+  const height = seriesKind === 'stock' || seriesKind === 'us' ? CHART_DIALOG_HEIGHT : 530;
   const html = template.evaluate().setWidth(1050).setHeight(height);
   SpreadsheetApp.getUi().showModalDialog(html, titleText);
 }
@@ -449,6 +454,9 @@ function renderChartDialog_(seriesKind, seriesId, initialPeriodDays, titleText) 
 function fetchChartDataForPeriod(seriesKind, seriesId, periodDays) {
   if (seriesKind === 'stock') {
     return buildStockChartBundle_(seriesId, periodDays);
+  }
+  if (seriesKind === 'us') {
+    return buildUsChartBundle_(seriesId, periodDays); // 13_米国株
   }
   if (seriesKind === 'shortsell') {
     return wrapSinglePanelBundle_(buildShortSellChartPayload_(Number(seriesId), periodDays));

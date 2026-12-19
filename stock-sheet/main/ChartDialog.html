@@ -277,10 +277,14 @@
       const axisKeys = axesDefs.map(function () { return []; });
       let seriesIdx = 0;
 
+      // type: 'bars' の系列(米国株の売買代金)があるときだけ、棒も描ける ComboChart にする(ほかは今までどおり LineChart)
+      const hasBars = seriesDefs.some(function (sd) { return sd.type === 'bars'; });
+
       seriesDefs.forEach(function (sd) {
         dataTable.addColumn('number', sd.label);
         colors.push(sd.color);
         seriesOpt[seriesIdx] = { targetAxisIndex: sd.axisIndex };
+        if (hasBars) seriesOpt[seriesIdx].type = sd.type === 'bars' ? 'bars' : 'line';
         seriesIdx++;
         axisKeys[sd.axisIndex].push(sd.key);
 
@@ -290,6 +294,7 @@
           dataTable.addColumn('number', sd.label + '(' + (sd.maPeriod || 25) + '日移動平均)');
           colors.push(sd.maColor);
           seriesOpt[seriesIdx] = { targetAxisIndex: sd.axisIndex };
+          if (hasBars) seriesOpt[seriesIdx].type = 'line';
           seriesIdx++;
           axisKeys[sd.axisIndex].push(sd.maKey);
         }
@@ -349,7 +354,11 @@
         chartArea: { width: '76%', height: '82%' }
       };
 
-      const chart = new google.visualization.LineChart(chartDiv);
+      if (hasBars) {
+        options.seriesType = 'line';
+        options.bar = { groupWidth: '80%' };
+      }
+      const chart = hasBars ? new google.visualization.ComboChart(chartDiv) : new google.visualization.LineChart(chartDiv);
 
       if (manualLabelAxes.length > 0) {
         google.visualization.events.addListener(chart, 'ready', function () {

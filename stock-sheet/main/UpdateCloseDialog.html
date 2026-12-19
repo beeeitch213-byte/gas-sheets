@@ -15,9 +15,15 @@
     #todayBtn { background: #f1f3f4; border: 1px solid #ccc; border-radius: 4px; }
     #result { margin-top: 14px; white-space: pre-wrap; font-size: 12px; background: #f8f8f8; border: 1px solid #ddd; border-radius: 4px; padding: 8px; max-height: 160px; overflow-y: auto; display: none; }
     #status { margin-top: 10px; font-size: 12px; color: #555; }
+    .market { display: flex; gap: 16px; margin-bottom: 12px; }
+    .market label { display: inline; margin: 0; color: #222; cursor: pointer; }
   </style>
 </head>
 <body>
+  <div class="market">
+    <label><input type="radio" name="market" value="jp" checked> 日本株</label>
+    <label><input type="radio" name="market" value="us"> 米国株</label>
+  </div>
   <div class="row">
     <label for="startDate">開始日(単日のみの場合はこちらだけでOK)</label>
     <input type="date" id="startDate">
@@ -26,6 +32,7 @@
     <label for="endDate">終了日(期間を指定する場合のみ入力)</label>
     <input type="date" id="endDate">
     <div class="hint">終了日を空にすると、開始日1日分だけを更新します。</div>
+    <div class="hint" id="usHint" style="display:none;">米国株は米国の日付で指定します。期間の米株のシート(US 月/年)の値を取り直して上書きします(休場日は飛ばします)。</div>
   </div>
 
   <div class="buttons">
@@ -45,6 +52,15 @@
     }
     document.getElementById('startDate').value = todayStr();
 
+    function selectedMarket() {
+      return document.querySelector('input[name="market"]:checked').value;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="market"]'), function(el) {
+      el.addEventListener('change', function() {
+        document.getElementById('usHint').style.display = selectedMarket() === 'us' ? 'block' : 'none';
+      });
+    });
+
     document.getElementById('todayBtn').addEventListener('click', function() {
       document.getElementById('startDate').value = todayStr();
       document.getElementById('endDate').value = '';
@@ -61,7 +77,7 @@
       document.getElementById('status').textContent = '更新中です。しばらくお待ちください…(期間が長いと数分かかります)';
       document.getElementById('result').style.display = 'none';
 
-      google.script.run
+      var runner = google.script.run
         .withSuccessHandler(function(message) {
           btn.disabled = false;
           document.getElementById('status').textContent = '完了しました。このダイアログは自動的に閉じます。';
@@ -77,8 +93,10 @@
           resultEl.textContent = err.message || String(err);
           resultEl.style.display = 'block';
           setTimeout(function() { google.script.host.close(); }, 5000);
-        })
-        .runUpdateCloseForDateFromDialog(start, end);
+        });
+      // 日本株は今までどおり。米国株は 13_米国株 の runUpdateUsCloseForDateFromDialog
+      if (selectedMarket() === 'us') runner.runUpdateUsCloseForDateFromDialog(start, end);
+      else runner.runUpdateCloseForDateFromDialog(start, end);
     });
   </script>
 </body>

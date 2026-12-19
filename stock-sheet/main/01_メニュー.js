@@ -31,6 +31,7 @@ function addStockMenu() {
       .addItem('基準セルの書式を全銘柄に再適用', 'runReapplyFormatsFromMenu')
       .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
       .addItem('米国株の過去のシートを作る', 'runCreateUsPastSheetsFromMenu')
+      .addItem('米国株のデータベースを作り直す', 'runBuildUsDatabaseFromMenu')
       .addSeparator()
       .addItem('次月シートを作成', 'runCreateNextMonthSheetFromMenu'))
     .addToUi();
@@ -57,7 +58,7 @@ function runLibFromMenu_(fn, defaultMessage, failPrefix) {
 
 /** 「終値・前日比を更新(日付入力)」: 単日または期間を指定するダイアログを開く */
 function updateCloseByDateUI() {
-  const html = HtmlService.createHtmlOutputFromFile('UpdateCloseDialog').setWidth(360).setHeight(320);
+  const html = HtmlService.createHtmlOutputFromFile('UpdateCloseDialog').setWidth(360).setHeight(370);
   SpreadsheetApp.getUi().showModalDialog(html, '終値・前日比を更新(日付入力)');
 }
 
