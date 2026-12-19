@@ -59,6 +59,7 @@ function monthSheetRank_(name) {
  * タブの色はテンプレート(TP JP・TP US)と同じにする。
  */
 function placeMonthSheet_(ss, sheet, template) {
+  if (sheet.isSheetHidden()) sheet.showSheet(); // 非表示のテンプレートから写すと、写したシートも非表示になる
   try {
     if (template) sheet.setTabColor(template.getTabColor()); // テンプレートに色が無ければ色も無し
   } catch (e) {} // 色を付けられなくても、シートは使える
