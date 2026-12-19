@@ -289,7 +289,8 @@ function addNewStock(code, name) {
   function processTemplate() {
     if (!template) return;
     const addedTemplateCol = addStockColumnToSheet(template, code, name, industry);
-    if (addedTemplateCol) template.setActiveRange(template.getRange(1, addedTemplateCol + STOCK_COL_WIDTH + 2));
+    // 非表示のときは選ばない(選ぶと表に出ることがある)
+    if (addedTemplateCol && !template.isSheetHidden()) template.setActiveRange(template.getRange(1, addedTemplateCol + STOCK_COL_WIDTH + 2));
   }
 
   function processCurrentSheet() {
