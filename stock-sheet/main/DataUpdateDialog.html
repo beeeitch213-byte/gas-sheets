@@ -77,7 +77,7 @@
       <div class="state" id="monthState"></div>
       <div class="row inline" id="actionRow" style="margin-top:6px;">
         <span>シートがあるとき:</span>
-        <label id="overwriteLabel"><input type="radio" name="sheetAction" value="overwrite" checked> 上書き</label>
+        <label><input type="radio" name="sheetAction" value="overwrite" checked> <span id="overwriteText">上書き</span></label>
         <label><input type="radio" name="sheetAction" value="recreate"> 削除して作り直す</label>
       </div>
     </div>
@@ -225,14 +225,13 @@
       var mi = monthInfo(), toggleOff = market === 'us' || (mode === 'month' && mi.isOld);
       if (mode === 'month') {
         var text;
-        if (mi.isOld) text = mi.name + (mi.exists ? ' はあります。昔のレイアウトなので、選べるのは「削除して作り直す」だけです。' : ' はまだありません。昔のレイアウトで作ります。')
-          + '作ったあと「過去のシートを当月に合わせる」が、銘柄・終値・週ごとの信用残を埋めます(市場別売買代金は入りません)。';
+        if (mi.isOld) text = mi.name + (mi.exists ? ' はあります。下で「空いているところを埋める」か「削除して作り直す」を選んでください。' : ' はまだありません。昔のレイアウトで作ります。')
+          + 'このシートだけを当月の銘柄・並び順に合わせて、終値・週ごとの信用残を埋めます(市場別売買代金は入りません。数分かかります。ダイアログは閉じないでください)。';
         else if (mi.exists) text = mi.name + ' はあります。下で「上書き」か「削除して作り直す」を選んでください。';
         else text = mi.name + ' はまだありません。' + (mi.isNext ? '来月なので、シートだけ作ります。' : '作ってから、今日までの分を入れます。');
         el('monthState').textContent = text;
         el('actionRow').style.display = mi.exists ? 'flex' : 'none';
-        el('overwriteLabel').style.display = mi.isOld ? 'none' : 'inline';
-        if (mi.isOld) document.querySelector('input[name="sheetAction"][value="recreate"]').checked = true;
+        el('overwriteText').textContent = mi.isOld ? '空いているところを埋める' : '上書き';
       }
       Array.prototype.forEach.call(document.querySelectorAll('.toggle'), function(btn) {
         var key = btn.getAttribute('data-opt');

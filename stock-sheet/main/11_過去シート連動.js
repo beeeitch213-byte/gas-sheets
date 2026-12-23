@@ -32,6 +32,15 @@ function writePastSyncState_(state) {
   PropertiesService.getScriptProperties().setProperty(PAST_SYNC_STATE_KEY, JSON.stringify(state));
 }
 
+/**
+ * syncSheetToCurrentLayout_ の進み具合を保存する。データ更新で作った1枚だけの処理(state.singleSheet)は専用の場所に保存し、
+ * バックグラウンドの処理は savePastSyncStateIfCurrent_(やり直しになっていたら false)
+ */
+function saveSyncStateFor_(state) {
+  if (state.singleSheet) { writeSingleSheetFillState_(state); return true; }
+  return savePastSyncStateIfCurrent_(state);
+}
+
 /** 実行中の処理が進み具合を保存する。別の操作で最初からやり直しになっていたら(generation が違えば)保存せず false */
 function savePastSyncStateIfCurrent_(state) {
   const saved = readPastSyncState_();
@@ -108,9 +117,8 @@ function schedulePastSheetSync_(delayMs) {
 /**
  * 過去の月次シートを当月に合わせる処理を(最初から)始める。処理中なら、最初からやり直す。
  * currentMessage: 当月の処理の結果(ダイアログの1行目に出す)。対象のシートが無ければ null を返す。
- * extraPendingFill(省略可): 中身を埋める銘柄 [{sheet, code}](昔のレイアウトの月次シートを作ったとき。全部の銘柄の終値・週ごとの信用残を埋める)
  */
-function startPastSheetSync_(currentMessage, extraPendingFill) {
+function startPastSheetSync_(currentMessage) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const names = listOtherMonthSheets_(ss, getTargetSheet(new Date())).map(s => s.getName());
   if (names.length === 0) return null;
@@ -124,7 +132,7 @@ function startPastSheetSync_(currentMessage, extraPendingFill) {
     total: names.length,
     done: 0,
     current: '',
-    pendingFill: (carry ? (prev.pendingFill || []) : []).concat(extraPendingFill || []), // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
+    pendingFill: carry ? (prev.pendingFill || []) : [], // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
     needFinish: carry ? (prev.needFinish || {}) : {},   // 列を足した・消したので、条件付き書式とスパークラインを直す予定のシート {シート名: true}
     running: true,
     currentMessage: currentMessage || '',
@@ -137,8 +145,8 @@ function startPastSheetSync_(currentMessage, extraPendingFill) {
 }
 
 /** 当月の処理のあとに呼ぶ: 過去分の処理を始め、進み具合を出す小さなダイアログを開く(開いていたダイアログは閉じる) */
-function startPastSheetSyncWithDialog_(currentMessage, extraPendingFill) {
-  const state = startPastSheetSync_(currentMessage, extraPendingFill);
+function startPastSheetSyncWithDialog_(currentMessage) {
+  const state = startPastSheetSync_(currentMessage);
   if (state) showPastSyncDialog_();
   return state;
 }
@@ -227,7 +235,7 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, r
   const markChanged = () => {
     if (state.needFinish[sheetName]) return true;
     state.needFinish[sheetName] = true;
-    return savePastSyncStateIfCurrent_(state);
+    return saveSyncStateFor_(state);
   };
   const t0 = elapsed();
 
@@ -245,7 +253,7 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, r
     if (timeUp()) return false;
     if (!state.pendingFill.some(p => p.sheet === sheetName && p.code === o.code)) state.pendingFill.push({ sheet: sheetName, code: o.code });
     state.needFinish[sheetName] = true;
-    if (!savePastSyncStateIfCurrent_(state)) return false; // やり直しになった
+    if (!saveSyncStateFor_(state)) return false; // やり直しになった
     const col = addStockColumnToSheet(sheet, o.code, o.name, o.industry, { skipConditionalFormats: true });
     if (col) {
       fillHolidayMarksForNewStock(sheet, col);
@@ -274,7 +282,7 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, r
       }
     }
     state.pendingFill = state.pendingFill.filter(x => !(x.sheet === sheetName && x.code === code));
-    if (!savePastSyncStateIfCurrent_(state)) return false; // やり直しになった
+    if (!saveSyncStateFor_(state)) return false; // やり直しになった
   }
 
   const t2 = elapsed();
@@ -314,7 +322,7 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, r
   if (reordered || state.needFinish[sheetName]) {
     if (nearTimeUp()) {
       state.needFinish[sheetName] = true; // 並べ替えだけ済んだ。次の実行でスパークラインと書式を直す
-      savePastSyncStateIfCurrent_(state);
+      saveSyncStateFor_(state);
       return false;
     }
     if (layout === 'old') setOldLayoutSparklines_(sheet); // 足した列のスパークラインも、昔のレイアウトの形にそろえる
@@ -657,6 +665,19 @@ function requeueWeeklyRetry_(state, run) {
 }
 
 /**
+ * 週の信用残を埋める銘柄(空いているセルがある銘柄)。指数(日経平均)は信用残が無いので除く。
+ * どの銘柄にもデータが無い週(取り先に無い週。例: 2026/5/8)は見ない(毎回全銘柄を取りに行かないように)。
+ * ただし、まだどの週も埋まっていないシートは全部の週を見る
+ */
+function oldLayoutWeeklyNeeds_(blocks, weeks, values) {
+  const blank = v => v === '' || v === null;
+  const stocks = blocks.filter(b => !isIndexCode_(b.code));
+  const hasAny = weeks.map((w, i) => stocks.some(b => !blank(values[i][b.col - 1])));
+  const rowsToCheck = weeks.map((w, i) => i).filter(i => hasAny[i] || !hasAny.some(x => x));
+  return stocks.filter(b => rowsToCheck.some(i => blank(values[i][b.col - 1]) || blank(values[i][b.col])));
+}
+
+/**
  * 昔のレイアウトのシートの、週の信用残の空いているセルを埋める。
  * 戻り値: 'done'(最後まで終わった)/ 'timeup'(時間切れ。次の実行で続きから)/ 'deferred'(取れなかった銘柄があり、後回しにした)。
  * ページに表が無い銘柄は、3回続いたらその銘柄はあきらめる。
@@ -668,11 +689,7 @@ function fillOldLayoutWeeklyMargin_(sheet, state, startMs, run) {
   const lastCol = blocks[blocks.length - 1].col + STOCK_COL_WIDTH - 1;
   const values = sheet.getRange(MARGIN_FIRST_ROW, 1, weeks.length, lastCol).getValues();
   const blank = v => v === '' || v === null;
-  // どの銘柄にもデータが無い週(取り先に無い週。例: 2026/5/8)は見ない(毎回全銘柄を取りに行かないように)。
-  // ただし、まだどの週も埋まっていないシートは全部の週を見る
-  const hasAny = weeks.map((w, i) => blocks.some(b => !blank(values[i][b.col - 1])));
-  const rowsToCheck = weeks.map((w, i) => i).filter(i => hasAny[i] || !hasAny.some(x => x));
-  const needs = blocks.filter(b => rowsToCheck.some(i => blank(values[i][b.col - 1]) || blank(values[i][b.col])));
+  const needs = oldLayoutWeeklyNeeds_(blocks, weeks, values);
   const wider = pastSyncWeeklyOldestKey_(state);
   const oldestKey = (wider && wider < weeks[0].key) ? wider : weeks[0].key;
   state.weeklyFailures = state.weeklyFailures || {};
@@ -813,7 +830,9 @@ function setOldLayoutSparklines_(sheet) {
   return blocks.length + (ym ? OLD_LAYOUT_MARKET_ITEMS.length : 0);
 }
 
-// ==== 昔のレイアウトの月次シートを作る(データ更新の「終値・市場別売買代金・信用残を更新」で月を指定したとき) ====
+// ==== 昔のレイアウトの月次シートを作る・埋める(データ更新の「終値・市場別売買代金・信用残を更新」で月を指定したとき) ====
+// 作った(または指定した)1枚だけを、データ更新のダイアログの中で仕上げる(バックグラウンドの処理は使わない)。
+// 中身は syncSheetToCurrentLayout_(過去のシートを当月に合わせる1枚分)を使い回し、進み具合は SINGLE_SHEET_FILL_STATE_KEY に置く。
 
 const OLD_LAYOUT_TEMPLATE_SHEET_NAME = 'TP JP 旧'; // 昔のレイアウトの見本(非表示。TP US のすぐ右)
 const OLD_LAYOUT_TEMPLATE_SOURCE_NAME = 'JP 9/26'; // 見本が無いときに写すシート(いちばん新しい昔のレイアウト)
@@ -842,7 +861,7 @@ function getOldLayoutTemplateSheet_(ss) {
 
 /**
  * 昔のレイアウトの月次シート(例: JP 8/25)を見本(TP JP 旧)から作る。日付・曜日・休場日のグレー・週の日付・スパークラインを入れる。
- * 銘柄の並び・終値・週ごとの信用残は、このあとの「過去のシートを当月に合わせる」で埋める。{sheet, codes} を返す
+ * 銘柄の並び・終値・週ごとの信用残は、このあとの runSingleSheetFill_ で埋める。{sheet, codes} を返す
  */
 function createOldLayoutMonthSheet_(ss, year, month) {
   const tp = getOldLayoutTemplateSheet_(ss);
@@ -873,4 +892,84 @@ function createOldLayoutMonthSheet_(ss, year, month) {
   ensureOldLayoutMarginWeeks_(sheet, readStockBlocks_(sheet)); // 週ごとの信用残の行の日付(その月に公表された週)
   setOldLayoutSparklines_(sheet); // 市場ブロックはその月の分
   return { sheet: sheet, codes: blocks.map(b => b.code) };
+}
+
+const SINGLE_SHEET_FILL_STATE_KEY = 'MONTH_SHEET_FILL_STATE'; // 1枚だけの処理の進み具合(バックグラウンドの PAST_SHEET_SYNC_STATE とは別)
+const SINGLE_SHEET_WEEKLY_MAX_ROUNDS = 3;                    // 週の信用残が取れなかった銘柄を、続きの実行で取り直す回数
+const SINGLE_SHEET_RETRY_WAIT_MS = 30 * 1000;                // 取り直す前に、前の実行から空ける時間(Yahoo!ファイナンスが続けて500を返すため)
+
+function readSingleSheetFillState_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(SINGLE_SHEET_FILL_STATE_KEY) || 'null'); } catch (e) { return null; }
+}
+
+function writeSingleSheetFillState_(state) {
+  PropertiesService.getScriptProperties().setProperty(SINGLE_SHEET_FILL_STATE_KEY, JSON.stringify(state));
+}
+
+/** 1枚だけの処理を新しく始める。pendingCodes: 全部の日の終値を埋める銘柄(作ったばかりのシートは全部の銘柄) */
+function startSingleSheetFill_(name, pendingCodes) {
+  writeSingleSheetFillState_({
+    singleSheet: name, queue: [name], total: 1, done: 0,
+    pendingFill: pendingCodes.map(code => ({ sheet: name, code: code })),
+    needFinish: {}, errors: [], weeklyRounds: 0
+  });
+}
+
+/** 終値が1日も入っていない銘柄(途中で止まったシートの続き用。一部だけ抜けている銘柄は findStocksMissingCloses_ が見つける) */
+function oldLayoutEmptyStockCodes_(sheet) {
+  const ym = parseYearMonthFromSheetName(sheet.getName());
+  const blocks = readStockBlocks_(sheet);
+  if (!ym || blocks.length === 0) return [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = getDaysInMonth(ym.year, ym.month);
+  const values = sheet.getRange(CLOSE_FIRST_ROW, 1, days, blocks[blocks.length - 1].col).getValues();
+  const rows = [];
+  for (let d = 1; d <= days; d++) {
+    const date = new Date(ym.year, ym.month - 1, d);
+    if (date < today && !isJpMarketHoliday_(date)) rows.push(d - 1);
+  }
+  return blocks.filter(b => rows.length > 0 && rows.every(r => typeof values[r][b.col - 1] !== 'number')).map(b => b.code);
+}
+
+/**
+ * 1枚(昔のレイアウトの月次シート)だけを当月の銘柄・並び順に合わせ、終値・前日比・売買代金と週ごとの信用残を埋める。
+ * 1回の実行で終わらなければ { next: true }(ダイアログが続きを呼ぶ)。週の信用残が取れなかった銘柄は、
+ * 時間を空けて SINGLE_SHEET_WEEKLY_MAX_ROUNDS 回まで取り直し、それでも取れなければ結果に出して終わる
+ */
+function runSingleSheetFill_(name, startMs) {
+  const state = readSingleSheetFillState_();
+  if (!state || state.singleSheet !== name) throw new Error(name + ' の続きの情報がありません。もう一度「空いているところを埋める」で実行してください');
+  const sheet = getMainSpreadsheet().getSheetByName(name);
+  if (!sheet) throw new Error(name + ' シートが見つかりません');
+  const currentSheet = getTargetSheet(new Date());
+  if (!currentSheet) throw new Error('当月シートが見つかりません');
+  if (state.retryAfter && Date.now() < state.retryAfter) Utilities.sleep(Math.min(state.retryAfter - Date.now(), SINGLE_SHEET_RETRY_WAIT_MS));
+
+  const run = newPastSyncRun_();
+  const finished = syncSheetToCurrentLayout_(sheet, readStockBlocks_(currentSheet), state, startMs, {}, run);
+  countWeeklyZeroRun_(state, run);
+  if (!finished) {
+    writeSingleSheetFillState_(state);
+    return { next: true };
+  }
+  if (state.weeklyRetry && state.weeklyRetry[name] && !state.weeklyMarginOff && state.weeklyRounds < SINGLE_SHEET_WEEKLY_MAX_ROUNDS) {
+    state.weeklyRounds++;
+    delete state.weeklyRetry[name];
+    state.retryAfter = Date.now() + SINGLE_SHEET_RETRY_WAIT_MS;
+    writeSingleSheetFillState_(state);
+    return { next: true, message: '週の信用残が取れなかった銘柄を、少し待って取り直します(' + state.weeklyRounds + '回目)' };
+  }
+
+  PropertiesService.getScriptProperties().deleteProperty(SINGLE_SHEET_FILL_STATE_KEY);
+  const messages = [name + ' を当月の銘柄・並び順に合わせて、終値と週ごとの信用残を埋めました'];
+  state.errors.filter(e => e.indexOf('週の信用残') === -1).forEach(e => messages.push(e)); // 終値が取れなかった銘柄など
+  const blocks = readStockBlocks_(sheet);
+  const weeks = ensureOldLayoutMarginWeeks_(sheet, blocks);
+  if (weeks.length > 0 && blocks.length > 0) {
+    const values = sheet.getRange(MARGIN_FIRST_ROW, 1, weeks.length, blocks[blocks.length - 1].col + STOCK_COL_WIDTH - 1).getValues();
+    const missing = oldLayoutWeeklyNeeds_(blocks, weeks, values).map(b => b.code);
+    if (missing.length > 0) messages.push('週の信用残が取れなかった銘柄: ' + missing.join('、') + '(あとで「空いているところを埋める」で取り直せます)');
+  }
+  return { message: messages.join('\n') };
 }

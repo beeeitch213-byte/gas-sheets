@@ -587,8 +587,8 @@ function checkMonthSheetRange_(year, month) {
 /**
  * DataUpdateDialog の「終値・市場別売買代金・信用残を更新」から(01_メニュー の runDataDialogItem 経由)。
  * p: { stockMarket: 'jp'|'us', mode: 'range'|'month', start, end('yyyy-MM-dd'), year, month,
- *      action: 'overwrite'|'recreate'(月を指定して、シートがあるとき), closes, marketValues, margin(オン・オフ), from(続き) }
- * 戻り値: { message, next(時間切れで残ったとき、続きの日。ダイアログが続きを呼ぶ), handoff(過去のシートのダイアログに切り替えた) }
+ *      action: 'overwrite'(昔のレイアウトは空いているところを埋める)|'recreate'(月を指定して、シートがあるとき), closes, marketValues, margin(オン・オフ), from(続き) }
+ * 戻り値: { message, next(時間切れで残ったとき、続きの日('yyyy-MM-dd'。昔のレイアウトの月は 'continue')。ダイアログが from に入れて続きを呼ぶ) }
  */
 function runCloseUpdateFromDialog_(p) {
   if (p.stockMarket === 'us') {
@@ -634,8 +634,38 @@ function updateJpDaysForRange_(start, end, opts, startMs) {
 }
 
 /**
+ * 日本株(昔のレイアウトの月): シートが無ければ見本(TP JP 旧)から作り、あれば「空いているところを埋める」(action が recreate 以外)か
+ * 「削除して作り直す」。そのシート1枚だけを、当月の銘柄・並び順に合わせて終値・週ごとの信用残を埋める(11 の runSingleSheetFill_)。
+ * 市場ブロックは入れない。from があれば続き(作り直さない)。オン・オフは使わない
+ */
+function updateOldLayoutMonthSheet_(year, month, action, from, startMs) {
+  const name = jpMonthSheetName_(year, month);
+  const messages = [];
+  if (!from) {
+    const ss = getMainSpreadsheet();
+    const existing = ss.getSheetByName(name);
+    let pending;
+    if (existing && action !== 'recreate') {
+      pending = oldLayoutEmptyStockCodes_(existing);
+      messages.push(name + ' の空いているところを埋めます');
+    } else {
+      const created = withStockColumnLock_('昔のレイアウトの月次シートを作る', () => {
+        if (existing) ss.deleteSheet(existing);
+        return createOldLayoutMonthSheet_(ss, year, month);
+      });
+      pending = created.codes;
+      messages.push(name + (existing ? ' を削除して作り直しました' : ' を作りました') + '(昔のレイアウト)');
+    }
+    startSingleSheetFill_(name, pending);
+  }
+  const r = runSingleSheetFill_(name, startMs);
+  if (r.message) messages.push(r.message);
+  return { message: messages.join('\n'), next: r.next ? 'continue' : undefined };
+}
+
+/**
  * 日本株: 月を指定して、その月の月次シートを作って(あれば上書きか、削除して作り直す)今日までを埋める。
- * 2026年10月より前は昔のレイアウトのシートを見本(TP JP 旧)から作り、銘柄・終値・週ごとの信用残は「過去のシートを当月に合わせる」で埋める。
+ * 2026年10月より前は昔のレイアウトなので updateOldLayoutMonthSheet_ で作る・埋める。
  * from: 時間切れのあとの続き('yyyy-MM-dd')。続きのときは、シートは作り直さない
  */
 function updateJpMonthSheet_(year, month, action, opts, from) {
@@ -644,20 +674,10 @@ function updateJpMonthSheet_(year, month, action, opts, from) {
   const name = jpMonthSheetName_(year, month);
   const isOld = monthIndexOf_(year, month) < CURRENT_LAYOUT_FIRST_INDEX_;
   const messages = [];
+  if (isOld) return updateOldLayoutMonthSheet_(year, month, action, from, startMs);
   if (!from) {
     const ss = getMainSpreadsheet();
     const existing = ss.getSheetByName(name);
-    if (isOld) {
-      if (existing && action !== 'recreate') throw new Error(name + ' は昔のレイアウトなので、上書きはできません(「削除して作り直す」を選んでください)');
-      const created = withStockColumnLock_('昔のレイアウトの月次シートを作る', () => {
-        if (existing) ss.deleteSheet(existing);
-        return createOldLayoutMonthSheet_(ss, year, month);
-      });
-      const head = name + (existing ? ' を削除して作り直しました' : ' を作りました') + '(昔のレイアウト)。銘柄・終値・週ごとの信用残を埋めています';
-      const pending = created.codes.map(code => ({ sheet: name, code: code }));
-      const state = startPastSheetSyncWithDialog_(head, pending);
-      return { message: head, handoff: !!state };
-    }
     if (existing && action !== 'recreate' && !opts.closes && !opts.market && !opts.margin) {
       throw new Error('入れるもの(終値・前日比/市場別売買代金/信用残)を1つ以上オンにしてください');
     }
