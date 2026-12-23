@@ -352,7 +352,8 @@ function reapplyAllFormatsFromTemplate() {
   return 'テンプレートの基準行(6行目・39行目)の書式を、当月シートの市場ブロック・全銘柄に再適用しました';
 }
 // ==== データベースを作り直す(データ修正。バックグラウンド) ====
-// 選んだデータベース(日本株の終値 DB・米国株の US DB/US 代金・週ごとの信用残の信用残 DB)を取り直して上書きする。
+// 選んだデータベース(日本株の終値 DB・米国株の US DB/US 代金・信用残の信用残 DB)を取り直して上書きする(onlyBlank なら空いているところだけ埋める)。
+// 信用残 DB は、週ごとの分(銘柄ごとに Yahoo!ファイナンス)のあと、毎日の分(2026/10/2〜。ドライブの保存データ)を入れる。
 // 時間主導トリガー(1回きり)で進め(1回は RUN_TIME_LIMIT_MS まで。続きは1分後)、進み具合は DB_REBUILD_STATE_KEY に置いて
 // DbRebuildDialog が読む。実際に動いた時間の合計(待ちは数えない)が DB_REBUILD_MAX_ACTIVE_MS になったら止め、
 // もう一度実行すると続きから進む。過去のシートを当月に合わせる処理が動いているあいだは、終わるまで待つ(どちらも Yahoo に行くため)。
@@ -370,8 +371,11 @@ const DB_REBUILD_NO_TABLE_TRIES = 2; // 信用残の表が無い銘柄は、こ�
 const DB_REBUILD_TARGETS_ = [ // 処理する順
   { key: 'closes', label: '日本株の終値(DB)' },
   { key: 'us', label: '米国株(US DB・US 代金)' },
-  { key: 'margin', label: '週ごとの信用残(信用残 DB)' }
+  { key: 'margin', label: '信用残(信用残 DB)' }
 ];
+
+/** 項目の種類(毎日の信用残 marginDays は margin のうち) */
+const dbRebuildKindOf_ = item => item.k === 'marginDays' ? 'margin' : item.k;
 
 function readDbRebuildState_() {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(DB_REBUILD_STATE_KEY) || 'null'); } catch (e) { return null; }
@@ -395,19 +399,21 @@ function dbRebuildResumeInfo_() {
   const s = readDbRebuildState_();
   if (!s || s.running || s.stopped !== 'limit' || !s.queue || s.queue.length === 0) return null;
   const left = {};
-  s.queue.forEach(i => { left[i.k] = (left[i.k] || 0) + 1; });
+  s.queue.forEach(i => { const k = dbRebuildKindOf_(i); left[k] = (left[k] || 0) + 1; });
   return left;
 }
 
 /** 作り直す項目の一覧 [{k, code}] */
 function dbRebuildItemsFor_(kind, codes) {
   if (kind === 'us') return [{ k: 'us' }];
-  return codes.filter(c => kind !== 'margin' || !isIndexCode_(c)).map(c => ({ k: kind, code: c })); // 指数(日経平均)は信用残が無い
+  if (kind === 'closes') return codes.map(c => ({ k: kind, code: c }));
+  // 信用残: 銘柄ごとの週ごとの分(指数(日経平均)は信用残が無い)のあとに、毎日の分(全部の銘柄をまとめて)
+  return codes.filter(c => !isIndexCode_(c)).map(c => ({ k: kind, code: c })).concat([{ k: 'marginDays' }]);
 }
 
 /**
  * DataFixDialog の「データベースを作り直す」から: 選んだデータベースの作り直しを始め、進み具合のダイアログを開く。
- * p: {closes, us, margin}(どれも true/false)。前回が時間の上限で止まっていて、同じものを選んだら、その続きから進む
+ * p: {closes, us, margin(どれも true/false), fill(true なら空いているところだけ埋める)}。前回が時間の上限で止まっていて、同じものを選んだら、その続きから進む
  */
 function startDatabaseRebuildFromDialog_(p) {
   const kinds = DB_REBUILD_TARGETS_.map(t => t.key).filter(k => p && p[k]);
@@ -423,7 +429,7 @@ function startDatabaseRebuildFromDialog_(p) {
   const resumable = prev && prev.stopped === 'limit' ? (prev.queue || []) : [];
   const queue = [], resumed = [];
   kinds.forEach(kind => {
-    const left = resumable.filter(i => i.k === kind);
+    const left = resumable.filter(i => dbRebuildKindOf_(i) === kind);
     if (left.length > 0) resumed.push(kind);
     (left.length > 0 ? left : dbRebuildItemsFor_(kind, codes)).forEach(i => queue.push(i));
   });
@@ -431,13 +437,14 @@ function startDatabaseRebuildFromDialog_(p) {
     running: true, kinds: kinds, queue: queue, total: queue.length, done: 0, current: '', waiting: false,
     activeMs: 0, stopped: '', resumed: resumed, tries: (prev && resumed.length > 0 && prev.tries) || {},
     counts: {}, notes: [], errors: [], marginFirstKey: kinds.indexOf('margin') !== -1 ? marginDbFirstKey_() : '',
+    onlyBlank: !!p.fill, marginDayFrom: (prev && resumed.indexOf('margin') !== -1 && prev.marginDayFrom) || '',
     startedAt: Date.now(), finishedAt: null
   };
   writeDbRebuildState_(state);
   scheduleDbRebuild_(1000);
   showDbRebuildDialog_();
   const labels = DB_REBUILD_TARGETS_.filter(t => kinds.indexOf(t.key) !== -1).map(t => t.label);
-  return { message: labels.join('・') + ' の作り直しを始めました' + (resumed.length > 0 ? '(前回の続きから)' : ''), handoff: true };
+  return { message: labels.join('・') + (p.fill ? ' の空いているところを埋め始めました' : ' の作り直しを始めました') + (resumed.length > 0 ? '(前回の続きから)' : ''), handoff: true };
 }
 
 function showDbRebuildDialog_() {
@@ -452,16 +459,16 @@ function getDatabaseRebuildStatus() {
   return {
     running: s.running, total: s.total, done: s.done, current: s.current, waiting: !!s.waiting,
     activeMin: Math.floor((s.activeMs || 0) / 60000), maxMin: DB_REBUILD_MAX_ACTIVE_MS / 60000,
-    stopped: s.stopped, left: (s.queue || []).length, summary: dbRebuildSummary_(s), errors: s.errors || []
+    stopped: s.stopped, left: (s.queue || []).length, onlyBlank: !!s.onlyBlank, summary: dbRebuildSummary_(s), errors: s.errors || []
   };
 }
 
 /** 結果の文(種類ごとに入れた件数と、米国株の結果) */
 function dbRebuildSummary_(s) {
-  const lines = [];
-  DB_REBUILD_TARGETS_.forEach(t => {
-    if (t.key !== 'us' && s.counts && s.counts[t.key]) lines.push(t.label + ': ' + s.counts[t.key] + '銘柄を入れ直しました');
-  });
+  const lines = [], c = s.counts || {}, verb = s.onlyBlank ? '埋めました' : '入れ直しました';
+  if (c.closes) lines.push('日本株の終値(DB): ' + c.closes + '銘柄を' + verb);
+  if (c.margin) lines.push('信用残 DB(週ごと): ' + c.margin + '銘柄を' + verb);
+  if (c.marginDays) lines.push('信用残 DB(毎日): ' + c.marginDays + '日分を' + verb);
   return lines.concat(s.notes || []);
 }
 
@@ -489,9 +496,16 @@ function runDatabaseRebuild() {
       if (elapsed > RUN_TIME_LIMIT_MS) break;
       if (base + elapsed >= DB_REBUILD_MAX_ACTIVE_MS) { state.stopped = 'limit'; break; }
       const item = state.queue[0];
-      const target = DB_REBUILD_TARGETS_.find(t => t.key === item.k);
-      state.current = target.label + (item.code ? ' ' + item.code : '');
-      const r = rebuildDbItem_(item, state, run);
+      const target = DB_REBUILD_TARGETS_.find(t => t.key === dbRebuildKindOf_(item));
+      state.current = target.label + (item.code ? ' ' + item.code : (item.k === 'marginDays' ? ' 毎日の分' + (state.marginDayFrom ? '(' + state.marginDayFrom + '〜)' : '') : ''));
+      const deadline = runStart + Math.min(RUN_TIME_LIMIT_MS, DB_REBUILD_MAX_ACTIVE_MS - base);
+      const r = rebuildDbItem_(item, state, run, deadline);
+      if (r === 'more') { // 毎日の分の途中で時間切れ。続きは次の実行で(項目は先頭のまま)
+        state.activeMs = base + (Date.now() - runStart);
+        if (base + (Date.now() - runStart) >= DB_REBUILD_MAX_ACTIVE_MS) state.stopped = 'limit';
+        writeDbRebuildState_(state);
+        break;
+      }
       state.queue.shift();
       if (r === 'done') state.done++;
       else state.queue.push(item); // 取り直す(後ろに回す)
@@ -528,30 +542,85 @@ function dbRebuildRetryOrGiveUp_(item, state, reason, limit) {
   return 'done';
 }
 
-/** 1件を作り直す。'done'(済んだ・あきらめた)/ 'retry'(あとで取り直す)/ 'stop'(取り直す。この実行はやめる) */
-function rebuildDbItem_(item, state, run) {
+/**
+ * DB の1銘柄の列: 3年分の行のうち、最初の終値より後に空いている日があるか(onlyBlank のとき、取りに行くかを決める)。
+ * 戻り値: { needs, blankKeys({日: true}。列が無ければ null = 全部) }。run.dbIndex に DB の見出し・日付をためる
+ */
+function dbClosesBlankInfo_(code, run) {
+  const dbSheet = getOrCreateDatabaseSheet();
+  if (!run.dbIndex) run.dbIndex = readDatabaseIndex_(dbSheet);
+  const idx = run.dbIndex, col = databaseColumnMap_(idx.headerRow)[String(code)];
+  if (!col || idx.lastRow < 2) return { needs: true, blankKeys: null };
+  const vals = dbSheet.getRange(2, col, idx.lastRow - 1, 1).getValues();
+  const start = new Date();
+  start.setFullYear(start.getFullYear() - DB_BACKFILL_YEARS);
+  const startKey = Utilities.formatDate(start, 'Asia/Tokyo', 'yyyy-MM-dd');
+  const order = idx.dateKeys.map((k, i) => i).filter(i => idx.dateKeys[i]).sort((a, b) => (idx.dateKeys[a] < idx.dateKeys[b] ? -1 : 1));
+  const blankKeys = {};
+  let seen = false, needs = false;
+  order.forEach(i => {
+    const v = vals[i][0], key = idx.dateKeys[i];
+    if (typeof v === 'number') { seen = true; return; }
+    if (v === '' || v === null) {
+      blankKeys[key] = true;
+      if (seen && key >= startKey) needs = true;
+    }
+  });
+  return { needs: needs, blankKeys: blankKeys, keys: idx.dateKeys };
+}
+
+/** 1件を作り直す。'done'(済んだ・あきらめた)/ 'retry'(あとで取り直す)/ 'stop'(取り直す。この実行はやめる)/ 'more'(毎日の分の途中。次の実行で続き) */
+function rebuildDbItem_(item, state, run, deadlineMs) {
   const count = () => { state.counts[item.k] = (state.counts[item.k] || 0) + 1; };
   try {
     if (item.k === 'closes') {
+      let info = null;
+      if (state.onlyBlank) {
+        info = dbClosesBlankInfo_(item.code, run);
+        if (!info.needs && info.blankKeys) return 'done'; // 空いている日が無い(取りに行かない)
+      }
       const today = new Date(), start = new Date(today);
       start.setFullYear(start.getFullYear() - DB_BACKFILL_YEARS);
       const fetched = fetchHistoricalCloses(item.code, start, today); // 取るのはロックの外で
       if (!fetched) return dbRebuildRetryOrGiveUp_(item, state, '日本株の終値を取得できませんでした');
-      const ok = withStockColumnLock_('DB を作り直す', () => backfillDatabaseForCode(item.code, fetched)); // 3年分を上書き(それより古い行はそのまま)
+      if (info && info.blankKeys) { // 空いている日と、DB に行の無い日だけ書く
+        const have = {};
+        info.keys.forEach(k => { if (k) have[k] = true; });
+        const map = {};
+        Object.keys(fetched.dateMap).forEach(k => { if (!have[k] || info.blankKeys[k]) map[k] = fetched.dateMap[k]; });
+        fetched.dateMap = map;
+      }
+      const ok = Object.keys(fetched.dateMap).length > 0
+        && withStockColumnLock_('DB を作り直す', () => backfillDatabaseForCode(item.code, fetched)); // 3年分を上書き(それより古い行はそのまま)
+      run.dbIndex = null; // 行が増えたかもしれないので読み直す
       if (ok) count();
       return 'done';
     }
     if (item.k === 'us') {
-      state.notes.push(buildUsDatabase());
+      state.notes.push(buildUsDatabase(!!state.onlyBlank));
+      return 'done';
+    }
+    if (item.k === 'marginDays') { // 毎日の信用残(ドライブの保存データから)
+      const current = getTargetSheet(new Date());
+      const codes = current ? readStockBlocks_(current).map(b => b.code) : [];
+      const r = fillMarginDbDaily_(codes, { onlyBlank: !!state.onlyBlank, fromKey: state.marginDayFrom || '', deadlineMs: deadlineMs });
+      state.counts.marginDays = (state.counts.marginDays || 0) + r.days;
+      if (r.status === 'timeup') { state.marginDayFrom = r.nextKey; return 'more'; }
+      state.marginDayFrom = '';
       return 'done';
     }
     // 週ごとの信用残
+    if (state.onlyBlank) {
+      if (run.marginDb === undefined) run.marginDb = readMarginDb_() || false;
+      if (!marginDbWeeklyNeedsFill_(run.marginDb, item.code)) return 'done'; // 空いている週が無い(取りに行かない)
+    }
     const data = fetchWeeklyMarginHistory_(item.code, state.marginFirstKey);
     const partial = weeklyMarginPartial_;
     Utilities.sleep(WEEKLY_MARGIN_FETCH_INTERVAL_MS);
     if (data && !partial) {
       run.weeklyStreak = 0;
-      writeMarginDb_({ [item.code]: data });
+      writeMarginDb_({ [item.code]: data }, !!state.onlyBlank);
+      run.marginDb = undefined;
       count();
       return 'done';
     }
@@ -559,7 +628,7 @@ function rebuildDbItem_(item, state, run) {
     console.log('信用残 DB ' + item.code + ': 取れませんでした(' + err.detail + ')');
     if (err.kind === 'noTable') {
       const r = dbRebuildRetryOrGiveUp_(item, state, '信用残の表がありません(信用取引の無い銘柄など)', DB_REBUILD_NO_TABLE_TRIES);
-      if (r === 'done') writeMarginDb_({ [item.code]: {} }); // 空の列を入れておき、過去のシートでも取りに行かない
+      if (r === 'done') writeMarginDb_({ [item.code]: {} }, true); // 印を付けた列を入れておき、過去のシートでも取りに行かない(入っている値はそのまま)
       return r;
     }
     const r = dbRebuildRetryOrGiveUp_(item, state, '週の信用残を取得できませんでした(' + err.detail + ')');

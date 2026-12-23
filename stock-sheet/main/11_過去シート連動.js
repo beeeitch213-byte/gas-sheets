@@ -134,6 +134,8 @@ function startPastSheetSync_(currentMessage) {
     current: '',
     pendingFill: carry ? (prev.pendingFill || []) : [], // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
     needFinish: carry ? (prev.needFinish || {}) : {},   // 列を足した・消したので、条件付き書式とスパークラインを直す予定のシート {シート名: true}
+    marginDbDaily: carry ? (prev.marginDbDaily || []) : [], // 信用残 DB の毎日の分を埋める銘柄(足した銘柄。最後にまとめて)
+    marginDbDailyFrom: carry ? (prev.marginDbDailyFrom || '') : '',
     running: true,
     currentMessage: currentMessage || '',
     errors: [],
@@ -201,8 +203,23 @@ function runPastSheetSync() {
       if (!savePastSyncStateIfCurrent_(state)) return;
     }
 
+    // 全部のシートが済んだら、足した銘柄の信用残 DB の毎日の分を、ドライブの保存データから埋める
+    const weeklyLeft = !state.weeklyMarginOff && Object.keys(state.weeklyRetry || {}).length > 0;
+    if (state.queue.length === 0 && !weeklyLeft && (state.marginDbDaily || []).length > 0 && Date.now() - startMs < RUN_TIME_LIMIT_MS) {
+      state.current = '信用残 DB(毎日の分)';
+      if (!savePastSyncStateIfCurrent_(state)) return;
+      try {
+        const r = fillMarginDbDaily_(state.marginDbDaily, { onlyBlank: true, fromKey: state.marginDbDailyFrom || '', deadlineMs: startMs + RUN_TIME_LIMIT_MS });
+        if (r.status === 'timeup') state.marginDbDailyFrom = r.nextKey;
+        else { state.marginDbDaily = []; state.marginDbDailyFrom = ''; }
+      } catch (e) {
+        state.errors.push('信用残 DB(毎日の分): ' + e.message);
+        state.marginDbDaily = [];
+      }
+    }
+
     countWeeklyZeroRun_(state, run);
-    if (state.queue.length > 0 || requeueWeeklyRetry_(state, null)) {
+    if (state.queue.length > 0 || requeueWeeklyRetry_(state, null) || (state.marginDbDaily || []).length > 0) {
       if (!savePastSyncStateIfCurrent_(state)) return;
       schedulePastSheetSync_(PAST_SYNC_RETRY_DELAY_MS); // 週の信用残を後回しにしたシートも、1分後の実行で取り直す(新しい実行のほうが取れやすい)
     } else {
@@ -252,6 +269,11 @@ function syncSheetToCurrentLayout_(sheet, order, state, startMs, historyCache, r
   for (const o of order.filter(o => have.indexOf(o.code) === -1)) {
     if (timeUp()) return false;
     if (!state.pendingFill.some(p => p.sheet === sheetName && p.code === o.code)) state.pendingFill.push({ sheet: sheetName, code: o.code });
+    // 足した銘柄は、信用残 DB の毎日の分も最後に埋める(バックグラウンドの処理だけ。データ更新の1枚だけの処理では埋めない)
+    if (!state.singleSheet && !isIndexCode_(o.code)) {
+      state.marginDbDaily = state.marginDbDaily || [];
+      if (state.marginDbDaily.indexOf(o.code) === -1) state.marginDbDaily.push(o.code);
+    }
     state.needFinish[sheetName] = true;
     if (!saveSyncStateFor_(state)) return false; // やり直しになった
     const col = addStockColumnToSheet(sheet, o.code, o.name, o.industry, { skipConditionalFormats: true });
@@ -984,20 +1006,34 @@ function runSingleSheetFill_(name, startMs) {
   return { message: messages.join('\n') };
 }
 
-// ==== 週ごとの信用残のデータベース(信用残 DB) ====
-// 昔のレイアウトのシート(〜2026/9)を埋めるための週ごとの信用残を、Yahoo!ファイナンスから取った分だけためておく(非表示)。
-// 1行目=銘柄コード、2行目=売残・買残(1銘柄2列)、3行目〜=1週1行(A列=その週の最後の営業日。weeklyMarginWeekEnd_)。
-// 単位は千株(株÷1000。丸めない)。入れるのは DB_BACKFILL_YEARS 年前の週〜昔のレイアウトの最後の週(新しい週は足さない)。
-// 昔のレイアウトのシートを埋めるときはまずここを読み、無い銘柄だけ Yahoo から取って、ここにも入れる。
-// 「データ修正 → データベースを作り直す」(05)は、全銘柄を取り直して上書きする。
+// ==== 信用残のデータベース(信用残 DB) ====
+// 1行目=銘柄コード、2行目=売残・買残(1銘柄2列)、3行目〜=1日(週)1行。A1=「日付」、A2=区切りの説明。単位は千株(株÷1000。丸めない)。非表示。
+//  ・2026/9/25 まで(昔のレイアウトの最後の週まで)は週ごと(Yahoo!ファイナンスの信用残時系列。A列=その週の最後の営業日)。DB_BACKFILL_YEARS 年前の週から
+//  ・2026/10/2 から(MARGIN_DATA_START_DATE)は毎日(JPX の日次信用残。ドライブの保存データから読む)。休場日の行は作らない。一覧に無い銘柄は「-」
+// 昔のレイアウトのシートを埋めるときは週の行を読み、週ごとの分が無い銘柄だけ Yahoo から取って書き足す(買残の列の1行目に MARGIN_DB_WEEKLY_MARK)。
+// 毎日の行は、毎日の自動更新(updateMarginData)が足す。「データ修正 → データベースを作り直す」(05)は、週ごと・毎日の両方を取り直す(空いているところだけも選べる)。
 
 const MARGIN_DB_FIRST_ROW = 3;
 
-/** 信用残 DB の最後の週(昔のレイアウトの最後の月(2026/9)に公表された最後の週)。'yyyy-MM-dd' */
+const MARGIN_DB_WEEKLY_MARK = '週済'; // 週ごとの分を Yahoo から入れた銘柄(信用残の表が無く、空のままの銘柄も含む)
+
+const MARGIN_DB_NUMBER_FORMAT = '#,##0.###';
+
+const MARGIN_DB_DAY_BATCH = 10; // 毎日の分を何日ずつまとめて書くか
+
+const marginDbKey_ = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd');
+
+/** 週ごとの最後の週(昔のレイアウトの最後の月(2026/9)に公表された最後の週)。'yyyy-MM-dd' */
 function marginDbLastKey_() {
   const i = CURRENT_LAYOUT_FIRST_INDEX_ - 1, year = Math.floor((i - 1) / 12), month = i - year * 12;
   const weeks = oldLayoutMarginWeeksOf_(year, month);
-  return Utilities.formatDate(weeks[weeks.length - 1], 'Asia/Tokyo', 'yyyy-MM-dd');
+  return marginDbKey_(weeks[weeks.length - 1]);
+}
+
+/** A2 に書く区切りの説明(例: 9/25まで週ごと・10/2から毎日) */
+function marginDbNote_() {
+  const last = marginDbLastKey_().split('-'), s = MARGIN_DATA_START_DATE;
+  return Number(last[1]) + '/' + Number(last[2]) + 'まで週ごと・' + (s.getMonth() + 1) + '/' + s.getDate() + 'から毎日';
 }
 
 /** 信用残 DB の最初の週。シートがあれば3行目、無ければ DB_BACKFILL_YEARS 年前の最初の週。1回の実行の中では1回だけ調べる */
@@ -1006,12 +1042,12 @@ function marginDbFirstKey_() {
   if (marginDbFirstKeyCache_) return marginDbFirstKeyCache_;
   const sheet = getMainSpreadsheet().getSheetByName(MARGIN_DB_SHEET_NAME);
   const v = sheet && sheet.getLastRow() >= MARGIN_DB_FIRST_ROW ? sheet.getRange(MARGIN_DB_FIRST_ROW, 1).getValue() : null;
-  if (v instanceof Date) return (marginDbFirstKeyCache_ = Utilities.formatDate(v, 'Asia/Tokyo', 'yyyy-MM-dd'));
+  if (v instanceof Date) return (marginDbFirstKeyCache_ = marginDbKey_(v));
   const weeks = marginDbDefaultWeeks_();
-  return (marginDbFirstKeyCache_ = weeks.length > 0 ? Utilities.formatDate(weeks[0], 'Asia/Tokyo', 'yyyy-MM-dd') : marginDbLastKey_());
+  return (marginDbFirstKeyCache_ = weeks.length > 0 ? marginDbKey_(weeks[0]) : marginDbLastKey_());
 }
 
-/** シートを作るときの週(DB_BACKFILL_YEARS 年前〜最後の週)。古い順の Date */
+/** シートを作るときの週(DB_BACKFILL_YEARS 年前〜週ごとの最後の週)。古い順の Date */
 function marginDbDefaultWeeks_() {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -1019,14 +1055,14 @@ function marginDbDefaultWeeks_() {
   while (d.getDay() !== 5) d.setDate(d.getDate() + 1);
   const lastKey = marginDbLastKey_(), weeks = [];
   for (; ; d.setDate(d.getDate() + 7)) {
-    const end = weeklyMarginWeekEnd_(d), key = Utilities.formatDate(end, 'Asia/Tokyo', 'yyyy-MM-dd');
-    if (key > lastKey) break;
+    const end = weeklyMarginWeekEnd_(d);
+    if (marginDbKey_(end) > lastKey) break;
     weeks.push(end);
   }
   return weeks;
 }
 
-/** 信用残 DB(無ければ作る。US 代金の右に置き、非表示にする) */
+/** 信用残 DB(無ければ作る。US 代金の右に置き、非表示にする。週の行だけ入れる) */
 function getOrCreateMarginDbSheet_() {
   const ss = getMainSpreadsheet();
   let sheet = ss.getSheetByName(MARGIN_DB_SHEET_NAME);
@@ -1034,7 +1070,7 @@ function getOrCreateMarginDbSheet_() {
   const anchor = ss.getSheetByName(US_VALUE_DB_SHEET_NAME) || ss.getSheetByName(US_DB_SHEET_NAME) || ss.getSheetByName(DB_SHEET_NAME);
   sheet = anchor ? ss.insertSheet(MARGIN_DB_SHEET_NAME, anchor.getIndex()) : ss.insertSheet(MARGIN_DB_SHEET_NAME);
   const weeks = marginDbDefaultWeeks_();
-  sheet.getRange(1, 1, 2, 1).setValues([['週'], ['']]);
+  sheet.getRange(1, 1, 2, 1).setValues([['日付'], [marginDbNote_()]]);
   if (weeks.length > 0) sheet.getRange(MARGIN_DB_FIRST_ROW, 1, weeks.length, 1).setValues(weeks.map(w => [w])).setNumberFormat('yyyy/MM/dd');
   sheet.setFrozenRows(2);
   sheet.setFrozenColumns(1);
@@ -1044,73 +1080,205 @@ function getOrCreateMarginDbSheet_() {
   return sheet;
 }
 
-/** 信用残 DB を読む。{sheet, keys(週。行の順), colOf({コード: 売残の列}), values(3行目から、全部の列)}。シートが無ければ null */
+/**
+ * 信用残 DB を読む。シートが無ければ null。
+ * {sheet, keys(行の順の日付), weeklyCount(週ごとの行の数。先頭から), colOf({コード: 売残の列}), weeklyDone({コード: true}), values(3行目から、全部の列), lastCol}
+ */
 function readMarginDb_() {
   const sheet = getMainSpreadsheet().getSheetByName(MARGIN_DB_SHEET_NAME);
   if (!sheet) return null;
   const lastRow = sheet.getLastRow(), lastCol = Math.max(sheet.getLastColumn(), 1);
   const head = sheet.getRange(1, 1, 2, lastCol).getValues();
-  const colOf = {};
-  for (let c = 2; c <= lastCol; c++) {
-    const code = head[0][c - 1];
-    if (code !== '' && code !== null && head[1][c - 1] === '売残' && colOf[String(code)] === undefined) colOf[String(code)] = c; // 同じコードが2つあれば左
-  }
   const rows = lastRow - MARGIN_DB_FIRST_ROW + 1;
   const values = rows > 0 ? sheet.getRange(MARGIN_DB_FIRST_ROW, 1, rows, lastCol).getValues() : [];
-  const keys = values.map(r => r[0] instanceof Date ? Utilities.formatDate(r[0], 'Asia/Tokyo', 'yyyy-MM-dd') : '');
-  return { sheet: sheet, keys: keys, colOf: colOf, values: values };
+  const keys = values.map(r => r[0] instanceof Date ? marginDbKey_(r[0]) : '');
+  const lastWeekly = marginDbLastKey_();
+  let weeklyCount = 0;
+  while (weeklyCount < keys.length && keys[weeklyCount] && keys[weeklyCount] <= lastWeekly) weeklyCount++;
+  const colOf = {}, weeklyDone = {};
+  for (let c = 2; c <= lastCol; c++) {
+    const code = head[0][c - 1];
+    if (code === '' || code === null || head[1][c - 1] !== '売残' || colOf[String(code)] !== undefined) continue; // 同じコードが2つあれば左
+    colOf[String(code)] = c;
+    // 週ごとの分が入っている(印がある、または #136 で入れた週の値がある)
+    let done = head[0][c] === MARGIN_DB_WEEKLY_MARK;
+    for (let i = 0; i < weeklyCount && !done; i++) if (typeof values[i][c - 1] === 'number') done = true;
+    if (done) weeklyDone[String(code)] = true;
+  }
+  return { sheet: sheet, keys: keys, weeklyCount: weeklyCount, colOf: colOf, weeklyDone: weeklyDone, values: values, lastCol: lastCol };
 }
 
 /**
  * 信用残 DB から、その銘柄の週の信用残 {'yyyy-MM-dd': [売残, 買残](株)}(fetchWeeklyMarginHistory_ と同じ形)。
- * 銘柄の列が無い、または oldestKey が DB の最初の週より前なら null(Yahoo から取る)。1回の実行の中では DB を1回だけ読む
+ * 週ごとの分が無い、または oldestKey が DB の最初の週より前なら null(Yahoo から取る)。1回の実行の中では DB を1回だけ読む
  */
 function weeklyMarginFromDb_(code, oldestKey, run) {
   if (run.marginDb === undefined) {
     try { run.marginDb = readMarginDb_() || false; } catch (e) { run.marginDb = false; }
   }
   const db = run.marginDb;
-  const col = db && db.colOf[String(code)];
+  const col = db && db.weeklyDone[String(code)] && db.colOf[String(code)];
   if (!col || !db.keys[0] || db.keys[0] > oldestKey) return null;
   const history = {};
-  db.values.forEach((r, i) => {
-    const sell = r[col - 1], buy = r[col];
-    if (db.keys[i] && typeof sell === 'number' && typeof buy === 'number') history[db.keys[i]] = [Math.round(sell * 1000), Math.round(buy * 1000)];
-  });
+  for (let i = 0; i < db.weeklyCount; i++) {
+    const sell = db.values[i][col - 1], buy = db.values[i][col];
+    if (typeof sell === 'number' && typeof buy === 'number') history[db.keys[i]] = [Math.round(sell * 1000), Math.round(buy * 1000)];
+  }
   return history;
 }
 
+/** 銘柄の列が無ければ右端に足す(指数は足さない)。db.colOf・db.lastCol も直す */
+function ensureMarginDbColumns_(sheet, db, codes) {
+  const added = codes.filter(c => !isIndexCode_(c) && !db.colOf[String(c)]);
+  if (added.length === 0) return;
+  const lastCol = db.lastCol;
+  ensureSheetSize_(sheet, 0, lastCol + added.length * 2);
+  const head = [[], []];
+  added.forEach((c, i) => {
+    head[0].push(String(c), '');
+    head[1].push('売残', '買残');
+    db.colOf[String(c)] = lastCol + 1 + i * 2;
+  });
+  sheet.getRange(1, lastCol + 1, 2, added.length * 2).setValues(head);
+  if (db.keys.length > 0) sheet.getRange(MARGIN_DB_FIRST_ROW, lastCol + 1, db.keys.length, added.length * 2).setNumberFormat(MARGIN_DB_NUMBER_FORMAT);
+  db.values.forEach(r => { for (let k = 0; k < added.length * 2; k++) r.push(''); });
+  db.lastCol = lastCol + added.length * 2;
+}
+
+const isMarginDbBlank_ = v => v === '' || v === null || v === undefined;
+
 /**
- * 銘柄ごとの週の信用残(株。fetchWeeklyMarginHistory_ の形)を信用残 DB に書く(同じ銘柄の列は上書き)。entries: {コード: history}。
- * DB の週に無い日付は入れない(シートの週と同じ決まりの日付だけ使う)。銘柄の列を動かす処理と重ならないよう、銘柄の列のロックの中で書く
+ * 銘柄ごとの週の信用残(株。fetchWeeklyMarginHistory_ の形)を信用残 DB の週の行に書く。entries: {コード: history}。
+ * onlyBlank なら空いているセルだけ。週の行に無い日付は入れない(シートの週と同じ決まりの日付だけ使う)。毎日の行は触らない。
+ * 書いた銘柄には、週ごとの分を入れた印を付ける。銘柄の列を動かす処理と重ならないよう、銘柄の列のロックの中で書く
  */
-function writeMarginDb_(entries) {
+function writeMarginDb_(entries, onlyBlank) {
   const codes = Object.keys(entries);
   if (codes.length === 0) return;
   withStockColumnLock_('信用残 DB に書く', () => {
     const sheet = getOrCreateMarginDbSheet_();
     const db = readMarginDb_();
-    let lastCol = Math.max(sheet.getLastColumn(), 1);
-    const added = codes.filter(c => !db.colOf[String(c)]);
-    if (added.length > 0) {
-      ensureSheetSize_(sheet, 0, lastCol + added.length * 2);
-      const head = [[], []];
-      added.forEach((c, i) => {
-        head[0].push(String(c), '');
-        head[1].push('売残', '買残');
-        db.colOf[String(c)] = lastCol + 1 + i * 2;
-      });
-      sheet.getRange(1, lastCol + 1, 2, added.length * 2).setValues(head);
-      if (db.keys.length > 0) sheet.getRange(MARGIN_DB_FIRST_ROW, lastCol + 1, db.keys.length, added.length * 2).setNumberFormat('#,##0.###');
-      lastCol += added.length * 2;
-    }
-    if (db.keys.length === 0) return;
+    ensureMarginDbColumns_(sheet, db, codes);
     codes.forEach(c => {
+      const col = db.colOf[String(c)];
+      if (!col) return;
       const history = entries[c];
-      const rows = db.keys.map(k => history[k] ? [history[k][0] / 1000, history[k][1] / 1000] : ['', '']);
-      sheet.getRange(MARGIN_DB_FIRST_ROW, db.colOf[String(c)], rows.length, 2).setValues(rows);
+      if (db.weeklyCount > 0) {
+        const rows = [];
+        for (let i = 0; i < db.weeklyCount; i++) {
+          const cur = [db.values[i][col - 1], db.values[i][col]], h = history[db.keys[i]];
+          rows.push(onlyBlank && !isMarginDbBlank_(cur[0]) && !isMarginDbBlank_(cur[1]) ? cur : (h ? [h[0] / 1000, h[1] / 1000] : (onlyBlank ? cur : ['', ''])));
+        }
+        sheet.getRange(MARGIN_DB_FIRST_ROW, col, rows.length, 2).setValues(rows);
+      }
+      sheet.getRange(1, col + 1).setValue(MARGIN_DB_WEEKLY_MARK);
     });
   });
+}
+
+/**
+ * 週ごとの分を取り直す要る銘柄か(onlyBlank のとき): 週ごとの分が無い、または最初の値より後に空いている週がある。
+ * db は readMarginDb_ の結果(無ければ true)
+ */
+function marginDbWeeklyNeedsFill_(db, code) {
+  const col = db && db.colOf[String(code)];
+  if (!col || !db.weeklyDone[String(code)]) return true;
+  let seen = false;
+  for (let i = 0; i < db.weeklyCount; i++) {
+    const v = db.values[i][col - 1];
+    if (typeof v === 'number') seen = true;
+    else if (seen && isMarginDbBlank_(v)) return true;
+  }
+  return false;
+}
+
+/**
+ * 毎日の信用残を信用残 DB の毎日の行に書く(行が無ければ足す)。days: [{key, stocks: {コード: [売残, 買残](株)}}]。
+ * codes: 列を足す銘柄(当月の銘柄。指数は除く)。DB にある全部の銘柄の列に書く(一覧に無い銘柄は「-」)。onlyBlank なら空いているセルだけ。
+ * 銘柄の列のロックの中で書く
+ */
+function writeMarginDbDays_(days, codes, onlyBlank) {
+  if (days.length === 0) return;
+  withStockColumnLock_('信用残 DB に書く', () => {
+    const sheet = getOrCreateMarginDbSheet_();
+    const db = readMarginDb_();
+    ensureMarginDbColumns_(sheet, db, codes || []);
+    if (sheet.getRange(2, 1).getValue() !== marginDbNote_()) sheet.getRange(2, 1).setValue(marginDbNote_());
+    const lastKey = db.keys.filter(k => k).slice(-1)[0] || '';
+    const missing = days.filter(d => db.keys.indexOf(d.key) === -1).map(d => d.key).sort();
+    if (missing.length > 0 && missing[0] < lastKey) {
+      // 今ある日より前の日を足すとき(抜けていた日を埋めるとき)は、全部を日付順に並べ直して書く
+      missing.forEach(k => { const r = new Array(db.lastCol).fill(''); r[0] = parseDateStr_(k); db.values.push(r); db.keys.push(k); });
+      const order = db.keys.map((k, i) => i).sort((a, b) => (db.keys[a] < db.keys[b] ? -1 : db.keys[a] > db.keys[b] ? 1 : 0));
+      db.values = order.map(i => db.values[i]);
+      db.keys = order.map(i => db.keys[i]);
+    } else if (missing.length > 0) {
+      missing.forEach(k => { const r = new Array(db.lastCol).fill(''); r[0] = parseDateStr_(k); db.values.push(r); db.keys.push(k); });
+    }
+    ensureSheetSize_(sheet, MARGIN_DB_FIRST_ROW + db.keys.length - 1, db.lastCol);
+    const codesInDb = Object.keys(db.colOf);
+    let minIdx = Infinity, maxIdx = -1;
+    days.forEach(d => {
+      const i = db.keys.indexOf(d.key), row = db.values[i];
+      codesInDb.forEach(code => {
+        const col = db.colOf[code], pair = d.stocks[code];
+        if (onlyBlank && !isMarginDbBlank_(row[col - 1]) && !isMarginDbBlank_(row[col])) return;
+        row[col - 1] = pair ? pair[0] / 1000 : '-';
+        row[col] = pair ? pair[1] / 1000 : '-';
+      });
+      minIdx = Math.min(minIdx, i);
+      maxIdx = Math.max(maxIdx, i);
+    });
+    if (missing.length > 0 && missing[0] < lastKey) { minIdx = 0; maxIdx = db.keys.length - 1; } // 並べ直したので全部書く
+    const rows = db.values.slice(minIdx, maxIdx + 1);
+    const range = sheet.getRange(MARGIN_DB_FIRST_ROW + minIdx, 1, rows.length, db.lastCol);
+    range.setValues(rows);
+    sheet.getRange(MARGIN_DB_FIRST_ROW + minIdx, 1, rows.length, 1).setNumberFormat('yyyy/MM/dd');
+    if (db.lastCol > 1) sheet.getRange(MARGIN_DB_FIRST_ROW + minIdx, 2, rows.length, db.lastCol - 1).setNumberFormat(MARGIN_DB_NUMBER_FORMAT);
+  });
+}
+
+/**
+ * 毎日の信用残を、ドライブの保存データ(株式情報_信用残データ)から信用残 DB に入れる。
+ * opts: { fromKey(この日から。省略で MARGIN_DATA_START_DATE), onlyBlank(空いているセルがある日だけ・空いているセルだけ),
+ *         onlyMissingRows(行が無い日だけ。毎日の自動更新用), deadlineMs(この時刻を過ぎたら止める) }
+ * codes: 列を足す銘柄(当月の銘柄)。onlyBlank のときは、この銘柄の列で空いているセルを探す。
+ * 戻り値: { status: 'done'|'timeup', nextKey(timeup のとき、続きの日), days(書いた日の数) }
+ */
+function fillMarginDbDaily_(codes, opts) {
+  const o = opts || {};
+  const deadline = o.deadlineMs || (Date.now() + RUN_TIME_LIMIT_MS);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const db = readMarginDb_();
+  const rowOf = {};
+  if (db) db.keys.forEach((k, i) => { if (k) rowOf[k] = i; });
+  const stockCodes = codes.filter(c => !isIndexCode_(c));
+  const needs = key => {
+    if (rowOf[key] === undefined) return true;
+    if (o.onlyMissingRows) return false;
+    if (!o.onlyBlank) return true;
+    const row = db.values[rowOf[key]];
+    return stockCodes.some(c => { const col = db.colOf[String(c)]; return !col || isMarginDbBlank_(row[col - 1]); });
+  };
+  const d = o.fromKey ? parseDateStr_(o.fromKey) : new Date(MARGIN_DATA_START_DATE);
+  let batch = [], written = 0;
+  const flush = () => { writeMarginDbDays_(batch, codes, o.onlyBlank); written += batch.length; batch = []; };
+  for (; d < today; d.setDate(d.getDate() + 1)) {
+    if (isJpMarketHoliday_(d)) continue;
+    const key = marginDbKey_(d);
+    if (Date.now() > deadline) {
+      flush();
+      return { status: 'timeup', nextKey: key, days: written };
+    }
+    if (!needs(key)) continue;
+    const data = readMarginArchive_(key.replace(/-/g, ''));
+    if (!data || !data.stocks) continue; // まだ保存していない日(公表前など)
+    batch.push({ key: key, stocks: data.stocks });
+    if (batch.length >= MARGIN_DB_DAY_BATCH) flush();
+  }
+  flush();
+  return { status: 'done', days: written };
 }
 
 /** 過去のシートを埋めるときに Yahoo から取った分を信用残 DB にも入れる(失敗しても、シートを埋めるのは続ける) */

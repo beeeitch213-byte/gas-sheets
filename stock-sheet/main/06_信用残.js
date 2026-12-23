@@ -947,6 +947,18 @@ function updateMarginData() {
   } catch (e) {
     messages.push('信用残データの保存に失敗しました: ' + e.message);
   }
+  // 信用残 DB に、まだ行の無い日(直近 MARGIN_AUTO_LOOKBACK_DAYS 日)を、保存したデータから足す(1日1行)
+  try {
+    const from = new Date(today);
+    from.setDate(today.getDate() - MARGIN_AUTO_LOOKBACK_DAYS);
+    const current = getTargetSheet(today);
+    const codes = current ? readStockBlocks_(current).map(b => b.code) : [];
+    const r = fillMarginDbDaily_(codes, { onlyMissingRows: true, fromKey: Utilities.formatDate(from < MARGIN_DATA_START_DATE ? MARGIN_DATA_START_DATE : from, 'Asia/Tokyo', 'yyyy-MM-dd'),
+      deadlineMs: startMs + RUN_TIME_LIMIT_MS });
+    if (r.days > 0) messages.push('信用残 DB: ' + r.days + '日分を足しました');
+  } catch (e) {
+    messages.push('信用残 DB に書けませんでした: ' + e.message);
+  }
   const message = messages.join('\n');
   Logger.log(message);
   return message;
