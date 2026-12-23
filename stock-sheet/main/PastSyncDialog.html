@@ -59,7 +59,7 @@
       const CLOSE_AFTER_MS = 4000;
 
       function show(status) {
-        document.getElementById('currentMsg').textContent = status.currentMessage ? '当月: ' + status.currentMessage : '';
+        document.getElementById('currentMsg').textContent = status.currentMessage || '';
         document.getElementById('errors').textContent = (status.errors || []).join('\n');
         const text = document.getElementById('pastText');
         if (status.running) {
