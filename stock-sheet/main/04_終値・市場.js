@@ -425,7 +425,7 @@ function writeMarketValuesToRow_(rowValues, marketValues, prevCloseMap, priceMap
   });
 }
 
-/** 「市場別売買代金を更新(日付入力)」メニューから本日分だけを単独実行したい場合用 */
+/** 時間主導トリガー(毎日17時台): 今日の終値・市場別売買代金を入れ直す(商況プリント２の公表後) */
 function updateMarketTradingValues() {
   return updateCloseForSpecificDate(new Date());
 }
@@ -490,8 +490,12 @@ function fetchHistoricalChartsBulk(codes, startDate, endDate, startMs, extra) {
 /**
  * 指定した1日分の終値・前日比・売買代金(銘柄別は終値×出来高の概算、プライム/スタンダード/グロースは実際の売買代金)を
  * 当月シートとDBに書き込む(過去日付にも対応。商況プリントPDFは日付指定で取得できるため)。
+ * opts(省略可。省略すると両方): { closes: 銘柄の終値・前日比・売買代金, market: 市場ブロック(市場別売買代金・出来高) }。
+ * false にした方は取りに行かず、シートの値もそのまま(「データ更新」の終値・市場別売買代金・信用残のオン・オフ用)。
  */
-function updateCloseForSpecificDate(targetDate) {
+function updateCloseForSpecificDate(targetDate, opts) {
+  const doCloses = !opts || opts.closes !== false;
+  const doMarket = !opts || opts.market !== false;
   const startMs = Date.now();
   const targetDateStr = Utilities.formatDate(targetDate, 'Asia/Tokyo', 'yyyy-MM-dd');
   const sheet = getTargetSheet(targetDate);
@@ -516,14 +520,14 @@ function updateCloseForSpecificDate(targetDate) {
     const code = codeRow[col - 1];
     if (code) stockCols.push({ col: col, code: String(code) });
   }
-  const normalCodes = stockCols.map(s => s.code);
+  const normalCodes = doCloses ? stockCols.map(s => s.code) : [];
 
   // 前後2日の余裕を持たせて取得し、ちょうどtargetDateStrのデータを使う(休場日や祝日のズレ対策)
   const fetchStart = new Date(targetDate); fetchStart.setDate(fetchStart.getDate() - 3);
   const fetchEnd = new Date(targetDate); fetchEnd.setDate(fetchEnd.getDate() + 1);
   // 商況プリント２(後場)のPDFも日次チャートの最初の並列取得に相乗りさせ、待ち時間を短くする
-  const marketPdf = { request: marketValuePdfRequest_(targetDateStr) };
-  const charts = fetchHistoricalChartsBulk(normalCodes, fetchStart, fetchEnd, startMs, marketPdf);
+  const marketPdf = doMarket ? { request: marketValuePdfRequest_(targetDateStr) } : null;
+  const charts = fetchHistoricalChartsBulk(normalCodes, fetchStart, fetchEnd, startMs, marketPdf || undefined);
   // DBの見出し行・日付列は1回だけ読み、DB書き込み(writeClosesToDatabaseForDate)でも使い回す
   const dbSheet = getOrCreateDatabaseSheet();
   const dbIndex = readDatabaseIndex_(dbSheet);
@@ -531,10 +535,12 @@ function updateCloseForSpecificDate(targetDate) {
 
   const failedCodes = [];
 
-  const marketValues = fetchMarketTradingValuesForDate(targetDateStr, marketPdf.response);
-  writeMarketValuesToRow_(rowValues, marketValues, prevCloseMap, priceMap, failedCodes);
+  if (doMarket) {
+    const marketValues = fetchMarketTradingValuesForDate(targetDateStr, marketPdf.response);
+    writeMarketValuesToRow_(rowValues, marketValues, prevCloseMap, priceMap, failedCodes);
+  }
 
-  stockCols.forEach(s => {
+  (doCloses ? stockCols : []).forEach(s => {
     const col = s.col;
     const chart = charts[s.code];
     const dayData = chart && chart.dateMap[targetDateStr];
@@ -555,37 +561,125 @@ function updateCloseForSpecificDate(targetDate) {
   sheet.getRange(targetRow, 1, 1, lastCol).setValues([rowValues]);
   try { writeClosesToDatabaseForDate(targetDate, priceMap, dbIndex); } catch (e) { Logger.log(targetDateStr + ': データベース書き込みに失敗: ' + e); }
 
-  const totalItems = stockCols.length + MARKET_VALUE_ITEMS.length;
+  const totalItems = (doCloses ? stockCols.length : 0) + (doMarket ? MARKET_VALUE_ITEMS.length : 0);
   let message = targetDateStr + ': ' + Object.keys(priceMap).length + '/' + totalItems + '項目を更新しました';
   if (failedCodes.length > 0) message += ' / 取得できなかった項目: ' + failedCodes.join(', ');
   return message;
 }
 
-/** ダイアログからの単日更新 */
-function updateCloseForDateInput(dateStr) {
-  const message = updateCloseForSpecificDate(parseDateStr_(dateStr));
-  Logger.log(message);
-  return message;
+// ==== データ更新「終値・市場別売買代金・信用残を更新」(DataUpdateDialog) ====
+
+const MONTH_SHEET_OLDEST_INDEX_ = 2025 * 12 + 7;          // 月を指定して作れる、いちばん古い月(2025年7月。週ごとの信用残が取れる範囲)
+const CURRENT_LAYOUT_FIRST_INDEX_ = 2026 * 12 + 10;       // 今のレイアウトになった月(2026年10月)。それより前は昔のレイアウト
+
+function monthIndexOf_(year, month) {
+  return year * 12 + month;
 }
 
-/** ダイアログからの期間指定更新。時間切れが近づいたら安全に止まり、続きは再実行で進む */
-function updateCloseForDateRangeInput(startDateStr, endDateStr) {
-  const rangeStartMs = Date.now();
-  const start = parseDateStr_(startDateStr);
-  const end = parseDateStr_(endDateStr);
-  if (start > end) return '開始日は終了日より前の日付にしてください';
+/** 月を指定して作れる月か(2025年7月〜来月)。外れていればエラー */
+function checkMonthSheetRange_(year, month) {
+  const now = new Date();
+  const next = monthIndexOf_(now.getFullYear(), now.getMonth() + 1) + 1;
+  const idx = monthIndexOf_(year, month);
+  if (!(idx >= MONTH_SHEET_OLDEST_INDEX_ && idx <= next)) throw new Error('作れる月は 2025年7月〜来月です');
+}
 
-  const messages = [];
-  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    if (Date.now() - rangeStartMs > RUN_TIME_LIMIT_MS) {
-      messages.push('(実行時間の上限のため、' + Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd') + '以降は未処理です。同じ期間でもう一度実行すると続きから処理されます)');
-      break;
-    }
-    messages.push(updateCloseForSpecificDate(new Date(d)));
+/**
+ * DataUpdateDialog の「終値・市場別売買代金・信用残を更新」から(01_メニュー の runDataDialogItem 経由)。
+ * p: { stockMarket: 'jp'|'us', mode: 'range'|'month', start, end('yyyy-MM-dd'), year, month,
+ *      action: 'overwrite'|'recreate'(月を指定して、シートがあるとき), closes, marketValues, margin(オン・オフ), from(続き) }
+ * 戻り値: { message, next(時間切れで残ったとき、続きの日。ダイアログが続きを呼ぶ), handoff(過去のシートのダイアログに切り替えた) }
+ */
+function runCloseUpdateFromDialog_(p) {
+  if (p.stockMarket === 'us') {
+    if (p.mode === 'month') return updateUsMonthSheet_(Number(p.year), Number(p.month), p.action);
+    if (!p.start) throw new Error('日付を入力してください');
+    return { message: updateUsCloseForDateRange(p.start, p.end || p.start) };
   }
+  const opts = { closes: !!p.closes, market: !!p.marketValues, margin: !!p.margin };
+  if (p.mode === 'month') return updateJpMonthSheet_(Number(p.year), Number(p.month), p.action, opts, p.from);
+  if (!opts.closes && !opts.market && !opts.margin) throw new Error('入れるもの(終値・前日比/市場別売買代金/信用残)を1つ以上オンにしてください');
+  if (!p.start) throw new Error('日付を入力してください');
+  return updateJpDaysForRange_(parseDateStr_(p.from || p.start), parseDateStr_(p.end || p.start), opts, Date.now());
+}
+
+/**
+ * 日本株: start〜end の1日ずつ、オンにしたもの(終値・前日比/市場別売買代金/信用残)を取り直して上書きする。
+ * 時間切れが近づいたら止めて、続きの日を next で返す。今日より後の日と、昔のレイアウトのシートの日は飛ばす。
+ */
+function updateJpDaysForRange_(start, end, opts, startMs) {
+  if (start > end) throw new Error('終了日は開始日より後にしてください');
+  const fmt = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd');
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const messages = [];
+  let marginTooOld = false, oldLayoutSkipped = false;
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    if (d > today) { messages.push(fmt(d) + ' より後は、まだデータがありません'); break; }
+    if (Date.now() - startMs > RUN_TIME_LIMIT_MS) return { message: messages.join('\n'), next: fmt(d) };
+    const date = new Date(d);
+    const sheet = getTargetSheet(date);
+    if (sheet && isOldLayoutSheet_(sheet)) { oldLayoutSkipped = true; continue; } // 昔のレイアウトは列の位置が違うので書かない
+    if (opts.closes || opts.market) messages.push(updateCloseForSpecificDate(date, { closes: opts.closes, market: opts.market }));
+    if (opts.margin) {
+      if (date < MARGIN_DATA_START_DATE) marginTooOld = true;
+      else messages.push('信用残 ' + updateMarginForSpecificDate(date).message);
+    }
+  }
+  if (oldLayoutSkipped) messages.push('昔のレイアウトのシート(2026/9 より前)の日は飛ばしました(「データ修正 → 過去のシートを当月に合わせる」で埋まります)');
+  if (marginTooOld) messages.push('信用残: 2026/10/2 より前は、日ごとのデータがありません');
   const message = messages.join('\n');
   Logger.log(message);
-  return message;
+  return { message: message };
+}
+
+/**
+ * 日本株: 月を指定して、その月の月次シートを作って(あれば上書きか、削除して作り直す)今日までを埋める。
+ * 2026年10月より前は昔のレイアウトのシートを見本(TP JP 旧)から作り、銘柄・終値・週ごとの信用残は「過去のシートを当月に合わせる」で埋める。
+ * from: 時間切れのあとの続き('yyyy-MM-dd')。続きのときは、シートは作り直さない
+ */
+function updateJpMonthSheet_(year, month, action, opts, from) {
+  const startMs = Date.now();
+  checkMonthSheetRange_(year, month);
+  const name = jpMonthSheetName_(year, month);
+  const isOld = monthIndexOf_(year, month) < CURRENT_LAYOUT_FIRST_INDEX_;
+  const messages = [];
+  if (!from) {
+    const ss = getMainSpreadsheet();
+    const existing = ss.getSheetByName(name);
+    if (isOld) {
+      if (existing && action !== 'recreate') throw new Error(name + ' は昔のレイアウトなので、上書きはできません(「削除して作り直す」を選んでください)');
+      const created = withStockColumnLock_('昔のレイアウトの月次シートを作る', () => {
+        if (existing) ss.deleteSheet(existing);
+        return createOldLayoutMonthSheet_(ss, year, month);
+      });
+      const head = name + (existing ? ' を削除して作り直しました' : ' を作りました') + '(昔のレイアウト)。銘柄・終値・週ごとの信用残を埋めています';
+      const pending = created.codes.map(code => ({ sheet: name, code: code }));
+      const state = startPastSheetSyncWithDialog_(head, pending);
+      return { message: head, handoff: !!state };
+    }
+    if (existing && action !== 'recreate' && !opts.closes && !opts.market && !opts.margin) {
+      throw new Error('入れるもの(終値・前日比/市場別売買代金/信用残)を1つ以上オンにしてください');
+    }
+    if (existing && action === 'recreate') {
+      withStockColumnLock_('月次シートを作り直す', () => ss.deleteSheet(existing));
+      messages.push(name + ' を削除しました');
+    }
+    messages.push(createMonthSheet_(year, month, startMs));
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const monthEnd = new Date(year, month, 0);
+  const fillFrom = from ? parseDateStr_(from) : new Date(year, month - 1, 1);
+  const fillTo = monthEnd < today ? monthEnd : today;
+  if (fillTo < fillFrom) {
+    messages.push('先の月なので、入れる値はまだありません');
+    return { message: messages.join('\n') };
+  }
+  if (!opts.closes && !opts.market && !opts.margin) return { message: messages.join('\n') };
+  const r = updateJpDaysForRange_(fillFrom, fillTo, opts, startMs);
+  if (r.message) messages.push(r.message);
+  return { message: messages.join('\n'), next: r.next };
 }
 
 /**
@@ -687,11 +781,4 @@ function createMonthSheet_(nextYear, nextMonth, startMs) {
 
   blocks.forEach(b => newSheet.getRange(b.firstRow, 1, b.rows, 1).setValues(dayLabelCol.slice(0, b.rows)));
   return newSheetName + ' シートの作成が完了しました';
-}
-
-/** 「データ修正 → 次月シートを作成」: 月末を待たずに、今日の翌月のシートを作る(作成済みなら何もしない) */
-function createNextMonthSheetNow() {
-  const today = new Date();
-  const next = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-  return createMonthSheet_(next.getFullYear(), next.getMonth() + 1, Date.now());
 }

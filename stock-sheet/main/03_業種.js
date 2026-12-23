@@ -212,7 +212,7 @@ function setStockIndustryAcrossAllSheets_(code, industry, sheetMaps) {
   return count;
 }
 
-/** メニュー「業種情報を一括取得(銘柄選択)」: 当月シートの銘柄一覧をチェックボックスで選び、まとめて業種を自動取得する */
+/** 「データ修正 → 業種情報を取り直す(銘柄選択)」: 当月シートの銘柄一覧をチェックボックスで選び、まとめて業種を自動取得する */
 function addIndustryBulkUI() {
   const stocks = getCurrentStockOrder(); // [{code, name}]
   if (stocks.length === 0) {
@@ -222,7 +222,7 @@ function addIndustryBulkUI() {
   const template = HtmlService.createTemplateFromFile('IndustryBulkDialog');
   template.stocksJson = JSON.stringify(stocks);
   const html = template.evaluate().setWidth(420).setHeight(600);
-  SpreadsheetApp.getUi().showModalDialog(html, '業種情報を一括取得');
+  SpreadsheetApp.getUi().showModalDialog(html, '業種情報を取り直す(銘柄選択)');
 }
 
 /**

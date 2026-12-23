@@ -234,8 +234,10 @@ function withStockColumnLock_(actionLabel, fn) {
 }
 
 function addNewStockFromDialog(code, name) {
-  withStockColumnLock_('銘柄を追加', () => addNewStock(code, name));
-  return '銘柄コード ' + code + '(' + name + ')を追加しました' + startPastSheetSyncAfter_('銘柄 ' + code + '(' + name + ')を追加しました');
+  const industry = withStockColumnLock_('銘柄を追加', () => addNewStock(code, name));
+  // 業種が取れなかったとき(Yahoo!ファイナンスが一時的に返さないなど)は、取り直し方を知らせる
+  const industryNote = industry ? '' : '。業種が取れませんでした(「データ修正 → 業種情報を取り直す(銘柄選択)」で取り直してください)';
+  return '銘柄コード ' + code + '(' + name + ')を追加しました' + industryNote + startPastSheetSyncAfter_('銘柄 ' + code + '(' + name + ')を追加しました');
 }
 
 /**
@@ -307,6 +309,7 @@ function addNewStock(code, name) {
 
   if (templateIsActive) { processCurrentSheet(); processTemplate(); }
   else { processTemplate(); processCurrentSheet(); }
+  return industry; // 取れなければ ''(addNewStockFromDialog が知らせる)
 }
 
 // options.skipConditionalFormats: true なら条件付き書式を作り直さない(何銘柄もまとめて足すときに、最後に1回だけ作り直す用)

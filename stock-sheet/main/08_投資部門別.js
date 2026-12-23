@@ -538,7 +538,7 @@ function updateJpxStatsForDateRangeInput(startDateStr, endDateStr, forceRefetch)
 
 /**
  * 指定した年(例: 2026)の、投資部門別売買状況が存在する週の一覧を新しい順で返す。
- * JpxStatsDialogの年・週プルダウンから呼ばれる(ダイアログ側は日付を直接入力しない)。
+ * DataUpdateDialog(投資部門別売買状況を更新)の年・週プルダウンから呼ばれる(ダイアログ側は日付を直接入力しない)。
  * 戻り値はJSONでやり取りできるよう日付は文字列(yyyy-MM-dd)にしてある。
  */
 function listJpxWeeksForYear(year) {

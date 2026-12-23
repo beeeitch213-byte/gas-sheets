@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body { font-family: Arial, sans-serif; font-size: 13px; margin: 12px; color: #222; }
+    .list { border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
+    .item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #eee; }
+    .item:last-child { border-bottom: none; }
+    .item:hover { background: #f1f6fe; }
+    .item.selected { background: #e8f0fe; }
+    .item .name { flex: 1; }
+    .item .last { color: #888; font-size: 11px; white-space: nowrap; }
+    .detail { margin-top: 10px; background: #f8f9fa; border: 1px solid #e0e0e0; border-radius: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.6; min-height: 64px; }
+    .detail .meta { color: #666; margin-top: 4px; }
+    .confirm { display: none; margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: #fce8e6; color: #a50e0e; font-size: 12px; }
+    .buttons { margin-top: 12px; display: flex; gap: 8px; }
+    button { flex: 1; padding: 8px; font-size: 13px; cursor: pointer; border-radius: 4px; }
+    #runBtn { background: #4285f4; color: #fff; border: none; }
+    #runBtn.danger { background: #d93025; }
+    #runBtn:disabled { background: #a7c4f5; cursor: default; }
+    #closeBtn { background: #f1f3f4; border: 1px solid #ccc; }
+    #status { margin-top: 10px; font-size: 12px; color: #555; }
+    #result { margin-top: 8px; white-space: pre-wrap; font-size: 12px; background: #f8f8f8; border: 1px solid #ddd; border-radius: 4px; padding: 8px; max-height: 130px; overflow-y: auto; display: none; }
+  </style>
+</head>
+<body>
+  <div class="list" id="list"></div>
+  <div class="detail" id="detail"></div>
+  <div class="confirm" id="confirm"></div>
+  <div class="buttons">
+    <button id="closeBtn" type="button">閉じる</button>
+    <button id="runBtn" type="button">実行</button>
+  </div>
+  <div id="status"></div>
+  <div id="result"></div>
+
+  <script>
+    var INFO = <?!= infoJson ?>;
+    var selectedKey = <?!= JSON.stringify(initialKey) ?>;
+    var armed = false; // 確かめる文を出したあと(もう一度押すと実行)
+    var running = false;
+
+    function itemOf(key) {
+      for (var i = 0; i < INFO.items.length; i++) if (INFO.items[i].key === key) return INFO.items[i];
+      return INFO.items[0];
+    }
+    function el(id) { return document.getElementById(id); }
+
+    function showDetail(item) {
+      el('detail').innerHTML = '';
+      var desc = document.createElement('div');
+      desc.textContent = item.desc;
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = 'だいたいの時間: ' + item.time + ' / 前回の実行: ' + (item.lastRun || 'まだありません');
+      el('detail').appendChild(desc);
+      el('detail').appendChild(meta);
+    }
+
+    function render() {
+      var list = el('list');
+      list.innerHTML = '';
+      INFO.items.forEach(function(item) {
+        var row = document.createElement('label');
+        row.className = 'item' + (item.key === selectedKey ? ' selected' : '');
+        row.title = item.desc; // マウスを乗せると説明が出る
+        var radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'item';
+        radio.checked = item.key === selectedKey;
+        radio.addEventListener('change', function() { select(item.key); });
+        var name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = item.label;
+        var last = document.createElement('span');
+        last.className = 'last';
+        last.textContent = item.lastRun ? '前回 ' + item.lastRun : '';
+        row.appendChild(radio);
+        row.appendChild(name);
+        row.appendChild(last);
+        row.addEventListener('mouseenter', function() { showDetail(item); });
+        list.appendChild(row);
+      });
+      list.onmouseleave = function() { showDetail(itemOf(selectedKey)); };
+      showDetail(itemOf(selectedKey));
+    }
+
+    function disarm() {
+      armed = false;
+      el('confirm').style.display = 'none';
+      el('runBtn').textContent = '実行';
+      el('runBtn').className = '';
+    }
+
+    function select(key) {
+      if (running) return;
+      selectedKey = key;
+      disarm();
+      render();
+    }
+
+    function showResult(text) {
+      el('result').textContent = text;
+      el('result').style.display = text ? 'block' : 'none';
+    }
+
+    el('closeBtn').addEventListener('click', function() { google.script.host.close(); });
+
+    el('runBtn').addEventListener('click', function() {
+      var item = itemOf(selectedKey);
+      if (item.confirm && !armed) {
+        armed = true;
+        el('confirm').textContent = item.confirm;
+        el('confirm').style.display = 'block';
+        el('runBtn').textContent = '本当に実行する';
+        el('runBtn').className = 'danger';
+        return;
+      }
+      running = true;
+      el('runBtn').disabled = true;
+      el('status').textContent = '「' + item.label + '」を実行中です…(だいたい ' + item.time + ')';
+      showResult('');
+      google.script.run
+        .withSuccessHandler(function(res) {
+          running = false;
+          el('runBtn').disabled = false;
+          disarm();
+          item.lastRun = res.lastRun || item.lastRun;
+          render();
+          el('status').textContent = res.handoff ? '別のダイアログに切り替えました。' : '完了しました。';
+          showResult(res.message || '');
+        })
+        .withFailureHandler(function(err) {
+          running = false;
+          el('runBtn').disabled = false;
+          disarm();
+          el('status').textContent = 'エラーが発生しました。';
+          showResult(err.message || String(err));
+        })
+        .runDataDialogItem('fix', item.key, {});
+    });
+
+    render();
+  </script>
+</body>
+</html>

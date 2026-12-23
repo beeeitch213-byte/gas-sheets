@@ -923,31 +923,6 @@ function isMarginRowFilled_(date) {
   return cols.every(col => !isMarginBlank_(vals[col - 1]));
 }
 
-/** ダイアログからの単日・期間指定更新。入力済みの日はスキップし、時間切れ前に安全に止まる */
-function updateMarginForDateRangeInput(startDateStr, endDateStr) {
-  const rangeStartMs = Date.now();
-  const start = parseDateStr_(startDateStr);
-  const end = parseDateStr_(endDateStr || startDateStr);
-  if (start > end) return '開始日は終了日より前の日付にしてください';
-
-  const messages = [];
-  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    if (Date.now() - rangeStartMs > RUN_TIME_LIMIT_MS) {
-      messages.push('(実行時間の上限のため、' + Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd') + '以降は未処理です。同じ期間でもう一度実行すると続きから処理されます)');
-      break;
-    }
-    const date = new Date(d);
-    if (date >= MARGIN_DATA_START_DATE && isMarginRowFilled_(date)) {
-      messages.push(Utilities.formatDate(date, 'Asia/Tokyo', 'yyyy-MM-dd') + ': 入力済みのためスキップしました');
-      continue;
-    }
-    messages.push(updateMarginForSpecificDate(date).message);
-  }
-  const message = messages.join('\n');
-  Logger.log(message);
-  return message;
-}
-
 /**
  * 時間主導トリガー用(毎日実行): 直近の未入力日(前日まで)の信用残を埋める。
  * 一覧ページには直近5日分程度しか載らないため、毎日動かして取りこぼしを防ぐ。

@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body { font-family: Arial, sans-serif; font-size: 13px; margin: 12px; color: #222; }
+    .list { border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
+    .item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; border-bottom: 1px solid #eee; }
+    .item:last-child { border-bottom: none; }
+    .item:hover { background: #f1f6fe; }
+    .item.selected { background: #e8f0fe; }
+    .item .name { flex: 1; }
+    .item .last { color: #888; font-size: 11px; white-space: nowrap; }
+    .detail { margin-top: 8px; background: #f8f9fa; border: 1px solid #e0e0e0; border-radius: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.6; }
+    .detail .meta { color: #666; margin-top: 4px; }
+    .form { margin-top: 10px; border-top: 1px dashed #ccc; padding-top: 10px; }
+    .row { margin-bottom: 8px; }
+    .row > label.cap { display: block; margin-bottom: 3px; color: #444; }
+    .inline { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+    .inline label { cursor: pointer; }
+    input[type="date"], select { width: 100%; box-sizing: border-box; padding: 5px; font-size: 13px; }
+    .dates { display: flex; gap: 8px; align-items: flex-end; }
+    .dates > div { flex: 1; }
+    .smallBtn { padding: 6px 10px; font-size: 12px; background: #f1f3f4; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; }
+    .hint { color: #777; font-size: 11px; margin-top: 3px; line-height: 1.5; }
+    .toggles { display: flex; gap: 6px; }
+    .toggle { flex: 1; padding: 7px 4px; font-size: 12px; border-radius: 16px; border: 1px solid #4285f4; background: #fff; color: #4285f4; cursor: pointer; }
+    .toggle.on { background: #4285f4; color: #fff; }
+    .toggle:disabled { border-color: #ccc; color: #aaa; background: #f5f5f5; cursor: default; }
+    .state { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: #f1f3f4; margin-top: 6px; }
+    .confirm { display: none; margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: #fce8e6; color: #a50e0e; font-size: 12px; }
+    .buttons { margin-top: 12px; display: flex; gap: 8px; }
+    .buttons button { flex: 1; padding: 8px; font-size: 13px; cursor: pointer; border-radius: 4px; }
+    #runBtn { background: #4285f4; color: #fff; border: none; }
+    #runBtn.danger { background: #d93025; }
+    #runBtn:disabled { background: #a7c4f5; cursor: default; }
+    #closeBtn { background: #f1f3f4; border: 1px solid #ccc; }
+    #status { margin-top: 10px; font-size: 12px; color: #555; }
+    #result { margin-top: 8px; white-space: pre-wrap; font-size: 12px; background: #f8f8f8; border: 1px solid #ddd; border-radius: 4px; padding: 8px; max-height: 120px; overflow-y: auto; display: none; }
+  </style>
+</head>
+<body>
+  <div class="list" id="list"></div>
+  <div class="detail" id="detail"></div>
+
+  <!-- 空売り集計: 日付 -->
+  <div class="form" id="form-shortSell" style="display:none;">
+    <div class="dates">
+      <div><label class="cap">開始日</label><input type="date" id="ssStart"></div>
+      <div><label class="cap">終了日(1日だけなら空)</label><input type="date" id="ssEnd"></div>
+      <button class="smallBtn" type="button" data-today="ss">本日</button>
+    </div>
+  </div>
+
+  <!-- 終値・市場別売買代金・信用残 -->
+  <div class="form" id="form-close" style="display:none;">
+    <div class="row inline">
+      <span>株式:</span>
+      <label><input type="radio" name="stockMarket" value="jp" checked> 日本株</label>
+      <label><input type="radio" name="stockMarket" value="us"> 米国株</label>
+    </div>
+    <div class="row inline">
+      <span>指定:</span>
+      <label><input type="radio" name="closeMode" value="range" checked> 期間を指定</label>
+      <label><input type="radio" name="closeMode" value="month"> 月を指定(シートを作る)</label>
+    </div>
+    <div class="row" id="closeRange">
+      <div class="dates">
+        <div><label class="cap">開始日</label><input type="date" id="clStart"></div>
+        <div><label class="cap">終了日(1日だけなら空)</label><input type="date" id="clEnd"></div>
+        <button class="smallBtn" type="button" data-today="cl">本日</button>
+      </div>
+      <div class="hint" id="rangeHint"></div>
+    </div>
+    <div class="row" id="closeMonth" style="display:none;">
+      <select id="monthSel"></select>
+      <div class="state" id="monthState"></div>
+      <div class="row inline" id="actionRow" style="margin-top:6px;">
+        <span>シートがあるとき:</span>
+        <label id="overwriteLabel"><input type="radio" name="sheetAction" value="overwrite" checked> 上書き</label>
+        <label><input type="radio" name="sheetAction" value="recreate"> 削除して作り直す</label>
+      </div>
+    </div>
+    <div class="row" id="toggleRow">
+      <label class="cap">入れるもの(押してオン・オフ)</label>
+      <div class="toggles">
+        <button type="button" class="toggle on" data-opt="closes">終値・前日比</button>
+        <button type="button" class="toggle on" data-opt="marketValues">市場別売買代金</button>
+        <button type="button" class="toggle on" data-opt="margin">信用残</button>
+      </div>
+      <div class="hint" id="toggleHint"></div>
+    </div>
+  </div>
+
+  <!-- 投資部門別: 年・週 -->
+  <div class="form" id="form-jpxStats" style="display:none;">
+    <div class="row"><label class="cap">年</label><select id="jxYear"></select></div>
+    <div class="dates">
+      <div><label class="cap">開始週</label><select id="jxStart"></select></div>
+      <div><label class="cap">終了週(複数週のときだけ)</label><select id="jxEnd"></select></div>
+    </div>
+    <div class="row inline" style="margin-top:6px;">
+      <label><input type="checkbox" id="jxForce"> 取得済みの週も取り直す</label>
+    </div>
+  </div>
+
+  <div class="confirm" id="confirm"></div>
+  <div class="buttons">
+    <button id="closeBtn" type="button">閉じる</button>
+    <button id="runBtn" type="button">実行</button>
+  </div>
+  <div id="status"></div>
+  <div id="result"></div>
+
+  <script>
+    var INFO = <?!= infoJson ?>;
+    var selectedKey = <?!= JSON.stringify(initialKey) ?>;
+    var armed = false, running = false, jxLoadedYear = null;
+    var opts = { closes: true, marketValues: true, margin: true };
+
+    function el(id) { return document.getElementById(id); }
+    function itemOf(key) {
+      for (var i = 0; i < INFO.items.length; i++) if (INFO.items[i].key === key) return INFO.items[i];
+      return INFO.items[0];
+    }
+    function pad(n) { return ('0' + n).slice(-2); }
+    function todayStr() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function radioValue(name) { return document.querySelector('input[name="' + name + '"]:checked').value; }
+
+    // ---- 項目の一覧と説明 ----
+    function showDetail(item) {
+      el('detail').innerHTML = '';
+      var desc = document.createElement('div');
+      desc.textContent = item.desc;
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = 'だいたいの時間: ' + item.time + ' / 前回の実行: ' + (item.lastRun || 'まだありません');
+      el('detail').appendChild(desc);
+      el('detail').appendChild(meta);
+    }
+    function render() {
+      var list = el('list');
+      list.innerHTML = '';
+      INFO.items.forEach(function(item) {
+        var row = document.createElement('label');
+        row.className = 'item' + (item.key === selectedKey ? ' selected' : '');
+        row.title = item.desc; // マウスを乗せると説明が出る
+        var radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'item';
+        radio.checked = item.key === selectedKey;
+        radio.addEventListener('change', function() { select(item.key); });
+        var name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = item.label;
+        var last = document.createElement('span');
+        last.className = 'last';
+        last.textContent = item.lastRun ? '前回 ' + item.lastRun : '';
+        row.appendChild(radio);
+        row.appendChild(name);
+        row.appendChild(last);
+        row.addEventListener('mouseenter', function() { showDetail(item); });
+        list.appendChild(row);
+      });
+      list.onmouseleave = function() { showDetail(itemOf(selectedKey)); };
+      showDetail(itemOf(selectedKey));
+      ['shortSell', 'close', 'jpxStats'].forEach(function(k) {
+        el('form-' + k).style.display = k === selectedKey ? 'block' : 'none';
+      });
+      if (selectedKey === 'jpxStats' && jxLoadedYear === null) loadWeeks(el('jxYear').value);
+      if (selectedKey === 'close') refreshClose();
+    }
+    function select(key) {
+      if (running) return;
+      selectedKey = key;
+      disarm();
+      render();
+    }
+
+    // ---- 日付 ----
+    el('ssStart').value = todayStr();
+    el('clStart').value = todayStr();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-today]'), function(btn) {
+      btn.addEventListener('click', function() {
+        var p = btn.getAttribute('data-today');
+        el(p + 'Start').value = todayStr();
+        el(p + 'End').value = '';
+      });
+    });
+
+    // ---- 終値・市場別売買代金・信用残 ----
+    var now = new Date();
+    var nextIndex = now.getFullYear() * 12 + now.getMonth() + 1 + 1; // 来月
+    for (var idx = nextIndex; idx >= INFO.oldestIndex; idx--) {
+      var y = Math.floor((idx - 1) / 12), m = (idx - 1) % 12 + 1;
+      var opt = document.createElement('option');
+      opt.value = idx;
+      opt.textContent = y + '年' + m + '月' + (idx === nextIndex ? '(来月)' : (idx === nextIndex - 1 ? '(今月)' : ''));
+      el('monthSel').appendChild(opt);
+    }
+    el('monthSel').value = nextIndex - 1;
+
+    function monthInfo() {
+      var idx = Number(el('monthSel').value);
+      var y = Math.floor((idx - 1) / 12), m = (idx - 1) % 12 + 1;
+      var market = radioValue('stockMarket');
+      var name = (market === 'us' ? 'US ' : 'JP ') + m + '/' + String(y).slice(-2);
+      var list = market === 'us' ? INFO.usSheets : INFO.jpSheets;
+      return {
+        idx: idx, year: y, month: m, market: market, name: name,
+        exists: list.indexOf(name) !== -1,
+        isOld: market === 'jp' && idx < INFO.currentLayoutFirstIndex,
+        isNext: idx === nextIndex
+      };
+    }
+
+    function refreshClose() {
+      disarm();
+      var market = radioValue('stockMarket'), mode = radioValue('closeMode');
+      el('closeRange').style.display = mode === 'range' ? 'block' : 'none';
+      el('closeMonth').style.display = mode === 'month' ? 'block' : 'none';
+      el('rangeHint').textContent = market === 'us'
+        ? '米国株は米国の日付で指定します。期間の米株のシート(US)の値を取り直して上書きします(シートが無い月は作りません)。'
+        : '指定した日の値を取り直して上書きします(休場日は飛ばします)。2026/9 より前の昔のレイアウトのシートの日は飛ばします。';
+      var mi = monthInfo(), toggleOff = market === 'us' || (mode === 'month' && mi.isOld);
+      if (mode === 'month') {
+        var text;
+        if (mi.isOld) text = mi.name + (mi.exists ? ' はあります。昔のレイアウトなので、選べるのは「削除して作り直す」だけです。' : ' はまだありません。昔のレイアウトで作ります。')
+          + '作ったあと「過去のシートを当月に合わせる」が、銘柄・終値・週ごとの信用残を埋めます(市場別売買代金は入りません)。';
+        else if (mi.exists) text = mi.name + ' はあります。下で「上書き」か「削除して作り直す」を選んでください。';
+        else text = mi.name + ' はまだありません。' + (mi.isNext ? '来月なので、シートだけ作ります。' : '作ってから、今日までの分を入れます。');
+        el('monthState').textContent = text;
+        el('actionRow').style.display = mi.exists ? 'flex' : 'none';
+        el('overwriteLabel').style.display = mi.isOld ? 'none' : 'inline';
+        if (mi.isOld) document.querySelector('input[name="sheetAction"][value="recreate"]').checked = true;
+      }
+      Array.prototype.forEach.call(document.querySelectorAll('.toggle'), function(btn) {
+        var key = btn.getAttribute('data-opt');
+        var usable = !toggleOff || (market === 'us' && key === 'closes');
+        btn.disabled = !usable;
+        btn.className = 'toggle' + ((market === 'us' ? key === 'closes' : (!toggleOff && opts[key])) ? ' on' : '');
+      });
+      el('toggleHint').textContent = market === 'us' ? '米国株は終値・前日比・売買代金だけです。'
+        : (mode === 'month' && mi.isOld ? '昔のレイアウトの月は、オン・オフは使いません。' : '');
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="stockMarket"], input[name="closeMode"], input[name="sheetAction"]'), function(r) {
+      r.addEventListener('change', refreshClose);
+    });
+    el('monthSel').addEventListener('change', refreshClose);
+    Array.prototype.forEach.call(document.querySelectorAll('.toggle'), function(btn) {
+      btn.addEventListener('click', function() {
+        if (btn.disabled) return;
+        var key = btn.getAttribute('data-opt');
+        opts[key] = !opts[key];
+        refreshClose();
+      });
+    });
+
+    // ---- 投資部門別 ----
+    for (var yy = now.getFullYear(); yy >= 2026; yy--) { // 2026/9 より前の週(旧形式)は取得しない
+      var o = document.createElement('option');
+      o.value = yy;
+      o.textContent = yy + '年';
+      el('jxYear').appendChild(o);
+    }
+    function loadWeeks(year) {
+      jxLoadedYear = year;
+      el('jxStart').innerHTML = '';
+      el('jxEnd').innerHTML = '<option value="">(開始週のみ)</option>';
+      el('status').textContent = '週の一覧を取得中…';
+      el('runBtn').disabled = true;
+      google.script.run
+        .withSuccessHandler(function(weeks) {
+          el('runBtn').disabled = false;
+          el('status').textContent = '';
+          if (!weeks || weeks.length === 0) {
+            el('jxStart').innerHTML = '<option value="">(この年の週は見つかりませんでした)</option>';
+            return;
+          }
+          weeks.forEach(function(w) {
+            [el('jxStart'), el('jxEnd')].forEach(function(sel) {
+              var op = document.createElement('option');
+              op.value = w.startDateStr;
+              op.textContent = w.label;
+              sel.appendChild(op);
+            });
+          });
+        })
+        .withFailureHandler(function(err) {
+          el('runBtn').disabled = false;
+          el('status').textContent = '週の一覧の取得に失敗しました: ' + (err.message || err);
+        })
+        .listJpxWeeksForYearUI(year);
+    }
+    el('jxYear').addEventListener('change', function() { loadWeeks(el('jxYear').value); });
+
+    // ---- 実行 ----
+    function disarm() {
+      armed = false;
+      el('confirm').style.display = 'none';
+      el('runBtn').textContent = '実行';
+      el('runBtn').className = '';
+    }
+    function showResult(text) {
+      el('result').textContent = text;
+      el('result').style.display = text ? 'block' : 'none';
+    }
+
+    /** 入力から、サーバーに渡す params を作る。足りなければ文字列(知らせる文)を返す */
+    function buildParams() {
+      if (selectedKey === 'shortSell') {
+        var s = el('ssStart').value, e = el('ssEnd').value || s;
+        if (!s) return '開始日を入力してください';
+        if (e < s) return '終了日は開始日より後にしてください';
+        return { start: s, end: e };
+      }
+      if (selectedKey === 'jpxStats') {
+        var ws = el('jxStart').value, we = el('jxEnd').value || ws;
+        if (!ws) return '開始週を選択してください';
+        if (we < ws) { var t = ws; ws = we; we = t; } // 一覧は新しい順なので、選んだ順が逆でも入れ替える
+        return { start: ws, end: we, force: el('jxForce').checked };
+      }
+      if (selectedKey === 'close') {
+        var market = radioValue('stockMarket'), mode = radioValue('closeMode');
+        var p = { stockMarket: market, mode: mode, closes: opts.closes, marketValues: opts.marketValues, margin: opts.margin };
+        if (mode === 'range') {
+          p.start = el('clStart').value;
+          p.end = el('clEnd').value || p.start;
+          if (!p.start) return '開始日を入力してください';
+          if (p.end < p.start) return '終了日は開始日より後にしてください';
+          if (market === 'jp' && !p.closes && !p.marketValues && !p.margin) return '入れるものを1つ以上オンにしてください';
+        } else {
+          var mi = monthInfo();
+          p.year = mi.year;
+          p.month = mi.month;
+          p.action = mi.exists ? radioValue('sheetAction') : 'overwrite';
+          if (market === 'jp' && !mi.isOld && mi.exists && p.action === 'overwrite' && !p.closes && !p.marketValues && !p.margin) return '入れるものを1つ以上オンにしてください';
+          p.confirmText = (mi.exists && p.action === 'recreate')
+            ? mi.name + ' を削除して作り直します。手で付けた色・メモや、このシートへのリンクは消えます。よければもう一度「実行」を押してください。' : '';
+        }
+        return p;
+      }
+      return {};
+    }
+
+    el('closeBtn').addEventListener('click', function() { google.script.host.close(); });
+
+    el('runBtn').addEventListener('click', function() {
+      var item = itemOf(selectedKey);
+      var params = buildParams();
+      if (typeof params === 'string') { alert(params); return; }
+      var confirmText = params.confirmText || item.confirm;
+      delete params.confirmText;
+      if (confirmText && !armed) {
+        armed = true;
+        el('confirm').textContent = confirmText;
+        el('confirm').style.display = 'block';
+        el('runBtn').textContent = '本当に実行する';
+        el('runBtn').className = 'danger';
+        return;
+      }
+      running = true;
+      el('runBtn').disabled = true;
+      el('status').textContent = '「' + item.label + '」を実行中です…(だいたい ' + item.time + ')';
+      showResult('');
+      var messages = [];
+      var call = function() {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            if (res.message) messages.push(res.message);
+            item.lastRun = res.lastRun || item.lastRun;
+            if (res.next) { // 時間が足りなかった。続きの日からもう一度
+              params.from = res.next;
+              el('status').textContent = '続きを実行中です…(' + res.next + ' から)';
+              showResult(messages.join('\n'));
+              call();
+              return;
+            }
+            running = false;
+            el('runBtn').disabled = false;
+            disarm();
+            render();
+            el('status').textContent = res.handoff ? '別のダイアログに切り替えました。' : '完了しました。';
+            showResult(messages.join('\n'));
+            var r = el('result'); r.scrollTop = r.scrollHeight;
+          })
+          .withFailureHandler(function(err) {
+            running = false;
+            el('runBtn').disabled = false;
+            disarm();
+            el('status').textContent = 'エラーが発生しました。';
+            messages.push(err.message || String(err));
+            showResult(messages.join('\n'));
+          })
+          .runDataDialogItem('update', item.key, params);
+      };
+      call();
+    });
+
+    render();
+  </script>
+</body>
+</html>
