@@ -79,10 +79,14 @@ const DATA_DIALOG_ITEMS_ = {
     { key: 'trim', menuFn: 'openDataFixTrim', label: '使っていない行・列を消す',
       confirm: '全部のシートの、使っていない下の行・右の列を消して、余白を5行・5列にそろえます。よければもう一度「実行」を押してください。',
       desc: '全部のシートの、使っていない下の行・右の列を消して、余白を5行・5列にそろえます(値・式・ボタン・画像・グラフのある行・列は消しません)。', time: '1〜2分' },
+    { key: 'db', menuFn: 'openDataFixDb', label: 'データベースを作り直す', handoff: true,
+      confirm: '選んだデータベースを取り直して上書きします(3年より前の行はそのまま)。よければもう一度「実行」を押してください。',
+      desc: '選んだデータベースを取り直して上書きします。日本株の終値(DB)は全銘柄の直近3年分、米国株(US DB・US 代金)は全銘柄の直近3年分とスパークライン、'
+        + '週ごとの信用残(信用残 DB)は全銘柄の3年前〜2026年9月の週(Yahoo!ファイナンスから。昔のレイアウトのシートを埋めるときに使います)。'
+        + 'バックグラウンドで進み、過去のシートを当月に合わせる処理が動いているときは、終わるまで待ちます。',
+      time: '数分〜60分(実際に動いた時間が60分になったら止まり、もう一度実行すると続きから)' },
     { key: 'usPast', menuFn: 'openDataFixUsPast', label: '米国株の過去のシートを作る',
-      desc: 'JP のシートがある月のうち、US のシートが無い月の分をテンプレート(TP US)から作り、米株のシートの全部の空いているところを埋めます。', time: '1〜2分' },
-    { key: 'usDb', menuFn: 'openDataFixUsDb', label: '米国株のデータベースを作り直す',
-      desc: '全銘柄の直近3年分の終値・売買代金を取り直して US DB・US 代金に入れ、スパークラインを US DB を見る式にそろえます。', time: '1〜2分' }
+      desc: 'JP のシートがある月のうち、US のシートが無い月の分をテンプレート(TP US)から作り、米株のシートの全部の空いているところを埋めます。', time: '1〜2分' }
   ]
 };
 
@@ -98,15 +102,15 @@ function openDataFixPastSync() { showDataDialog_('fix', 'pastSync'); }
 function openDataFixFormats() { showDataDialog_('fix', 'formats'); }
 function openDataFixIndustry() { showDataDialog_('fix', 'industry'); }
 function openDataFixTrim() { showDataDialog_('fix', 'trim'); }
+function openDataFixDb() { showDataDialog_('fix', 'db'); }
 function openDataFixUsPast() { showDataDialog_('fix', 'usPast'); }
-function openDataFixUsDb() { showDataDialog_('fix', 'usDb'); }
 
 /** まとめたダイアログを、key の項目を選んだ状態で開く */
 function showDataDialog_(kind, key) {
   const t = HtmlService.createTemplateFromFile(kind === 'fix' ? 'DataFixDialog' : 'DataUpdateDialog');
   t.infoJson = JSON.stringify(dataDialogInfo_(kind));
   t.initialKey = key;
-  const html = t.evaluate().setWidth(560).setHeight(kind === 'fix' ? 520 : 720);
+  const html = t.evaluate().setWidth(560).setHeight(kind === 'fix' ? 600 : 720);
   SpreadsheetApp.getUi().showModalDialog(html, kind === 'fix' ? 'データ修正' : 'データ更新');
 }
 
@@ -141,6 +145,8 @@ function dataDialogInfo_(kind) {
     info.usSheets = names.filter(n => parseUsMonthSheetName_(n));
     info.currentLayoutFirstIndex = CURRENT_LAYOUT_FIRST_INDEX_;
     info.oldestIndex = MONTH_SHEET_OLDEST_INDEX_;
+  } else {
+    info.dbResume = dbRebuildResumeInfo_(); // データベースの作り直しが時間の上限で止まっていれば、その残り
   }
   return info;
 }
@@ -190,10 +196,10 @@ function runDataDialogItem_(key, p) {
       return { message: '銘柄を選ぶダイアログを開きました', handoff: true };
     case 'trim':
       return trimAllSheetsToMargin() || '使っていない行・列を消しました';
+    case 'db':
+      return startDatabaseRebuildFromDialog_(p); // 05_データベース・書式
     case 'usPast':
       return createUsPastSheets();
-    case 'usDb':
-      return buildUsDatabase();
   }
   throw new Error('知らない項目です: ' + key);
 }
