@@ -395,16 +395,17 @@ function usDateFromKey_(key) {
 }
 
 /**
- * usFetchDaily_ の data を US DB(終値)と US 代金(売買代金)に書く(同じ日・銘柄は上書き)。
+ * usFetchDaily_ の data を US DB(終値)と US 代金(売買代金)に書く(同じ日・銘柄は上書き。onlyBlank なら空いているセルだけ)。
  * keyFilter('yyyy-MM-dd') が false の日は書かない(省略で全部)。書いた日の数を返す
  */
-function usDbWrite_(ss, data, keyFilter) {
-  const written = usDbWriteField_(getUsDbSheet_(ss, US_DB_SHEET_NAME), data, 'close', keyFilter);
-  usDbWriteField_(getUsDbSheet_(ss, US_VALUE_DB_SHEET_NAME), data, 'value', keyFilter);
+function usDbWrite_(ss, data, keyFilter, onlyBlank) {
+  const written = usDbWriteField_(getUsDbSheet_(ss, US_DB_SHEET_NAME), data, 'close', keyFilter, onlyBlank);
+  usDbWriteField_(getUsDbSheet_(ss, US_VALUE_DB_SHEET_NAME), data, 'value', keyFilter, onlyBlank);
   return written;
 }
 
-function usDbWriteField_(sheet, data, field, keyFilter) {
+function usDbWriteField_(sheet, data, field, keyFilter, onlyBlank) {
+  const put = (row, idx, v) => { if (!onlyBlank || row[idx] === '' || row[idx] === null) row[idx] = v; };
   const codes = Object.keys(data);
   const byKey = {}; // {日: {ティッカー: 値}}
   codes.forEach(code => Object.keys(data[code]).forEach(key => {
@@ -439,7 +440,7 @@ function usDbWriteField_(sheet, data, field, keyFilter) {
     const rows = {};
     all.forEach((r, i) => { if (existing[i]) rows[existing[i]] = r; });
     newKeys.forEach(k => { const r = new Array(lastCol).fill(''); r[0] = usDateFromKey_(k); rows[k] = r; });
-    keys.forEach(k => Object.keys(byKey[k]).forEach(code => { rows[k][colMap[code] - 1] = byKey[k][code]; }));
+    keys.forEach(k => Object.keys(byKey[k]).forEach(code => { put(rows[k], colMap[code] - 1, byKey[k][code]); }));
     const sorted = Object.keys(rows).sort().map(k => rows[k]);
     ensureSheetSize_(sheet, sorted.length + 1, 0);
     sheet.getRange(2, 1, sorted.length, lastCol).setValues(sorted);
@@ -458,7 +459,7 @@ function usDbWriteField_(sheet, data, field, keyFilter) {
   keys.forEach(k => { minRow = Math.min(minRow, rowOf[k]); maxRow = Math.max(maxRow, rowOf[k]); });
   const range = sheet.getRange(minRow, 1, maxRow - minRow + 1, lastCol);
   const values = range.getValues();
-  keys.forEach(k => Object.keys(byKey[k]).forEach(code => { values[rowOf[k] - minRow][colMap[code] - 1] = byKey[k][code]; }));
+  keys.forEach(k => Object.keys(byKey[k]).forEach(code => { put(values[rowOf[k] - minRow], colMap[code] - 1, byKey[k][code]); }));
   range.setValues(values);
   return keys.length;
 }
@@ -561,10 +562,10 @@ function createUsPastSheets() {
 }
 
 /**
- * 「データ修正 → 米国株のデータベースを作り直す」: TP US の全銘柄の直近 DB_BACKFILL_YEARS 年(3年)の日足を取り直して US DB・US 代金に入れ
- * (同じ日・銘柄は上書き)、TP US と米株のシートの全部のスパークラインを US DB を見る式にそろえる。何度実行してもよい
+ * 「データ修正 → データベースを作り直す」の米国株: TP US の全銘柄の直近 DB_BACKFILL_YEARS 年(3年)の日足を取り直して US DB・US 代金に入れ
+ * (同じ日・銘柄は上書き。onlyBlank なら空いているセルだけ)、TP US と米株のシートの全部のスパークラインを US DB を見る式にそろえる。何度実行してもよい
  */
-function buildUsDatabase() {
+function buildUsDatabase(onlyBlank) {
   return withStockColumnLock_('米国株のデータベースを作る', () => {
     const ss = getMainSpreadsheet();
     const template = ss.getSheetByName(US_TEMPLATE_SHEET_NAME);
@@ -572,13 +573,13 @@ function buildUsDatabase() {
     if (codes.length === 0) return '米国株: 銘柄がありません(「新規銘柄を追加」の「米国株」タブから足してください)';
     const last = usLastCompletedSession_(new Date()), lastKey = usDbKeyOf_(last);
     const fetched = usFetchDaily_(codes, US_DB_HISTORY_RANGE), firstKey = usDbFirstKey_();
-    usDbWrite_(ss, fetched.data, key => key >= firstKey && key <= lastKey);
+    usDbWrite_(ss, fetched.data, key => key >= firstKey && key <= lastKey, onlyBlank === true);
     const db = getUsDbSheet_(ss, US_DB_SHEET_NAME);
     const sheets = [template].concat(listUsMonthSheets_(ss));
     let cells = 0;
     sheets.forEach(sheet => { cells += usRebuildSparklines_(sheet, db); });
     const firstDate = db.getLastRow() >= 2 ? db.getRange(2, 1).getValue() : null;
-    let message = '米国株: ' + Object.keys(fetched.data).length + '銘柄の終値・売買代金を US DB・US 代金に入れました('
+    let message = '米国株: ' + Object.keys(fetched.data).length + '銘柄の終値・売買代金を US DB・US 代金に' + (onlyBlank === true ? '(空いているところだけ)' : '') + '入れました('
       + (firstDate instanceof Date ? Utilities.formatDate(firstDate, 'Asia/Tokyo', 'yyyy/M/d') + '〜、' : '') + (db.getLastRow() - 1) + '日分)。'
       + 'スパークラインを' + sheets.length + '枚のシートで確かめました(' + cells + 'セルを書き直し)';
     if (fetched.failed.length > 0) message += '(取得できなかった銘柄: ' + fetched.failed.join(', ') + ')';

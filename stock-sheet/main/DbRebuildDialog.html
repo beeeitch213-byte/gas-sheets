@@ -31,7 +31,7 @@
         const time = '動いた時間: ' + s.activeMin + '分 / ' + s.maxMin + '分まで';
         if (s.running) {
           main.textContent = s.waiting ? '過去のシートの処理が終わるのを待っています…'
-            : 'データベースを作り直しています… ' + s.done + '/' + s.total + '件';
+            : (s.onlyBlank ? 'データベースの空いているところを埋めています… ' : 'データベースを作り直しています… ') + s.done + '/' + s.total + '件';
           sub.textContent = (s.current && !s.waiting ? s.current + '  ' : '') + time;
           setTimeout(poll, POLL_MS);
           return;

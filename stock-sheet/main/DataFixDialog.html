@@ -38,8 +38,11 @@
     <div class="toggles">
       <button type="button" class="toggle" data-db="closes">日本株の終値(DB)</button>
       <button type="button" class="toggle" data-db="us">米国株(US DB・US 代金)</button>
-      <button type="button" class="toggle" data-db="margin">週ごとの信用残(信用残 DB)</button>
+      <button type="button" class="toggle" data-db="margin">信用残(信用残 DB)</button>
     </div>
+    <div class="label" style="margin-top:8px">取り方</div>
+    <label><input type="radio" name="dbMode" value="all" checked> 全部取り直す(上書き)</label>
+    <label style="margin-left:12px"><input type="radio" name="dbMode" value="fill"> 空いているところだけ埋める</label>
     <div class="hint" id="dbHint"></div>
   </div>
   <div class="confirm" id="confirm"></div>
@@ -56,7 +59,8 @@
     var armed = false; // 確かめる文を出したあと(もう一度押すと実行)
     var running = false;
     var dbOpts = { closes: false, us: false, margin: false }; // データベースを作り直す: 最初は全部オフ
-    var DB_LABELS = { closes: '日本株の終値', us: '米国株', margin: '週ごとの信用残' };
+    var DB_LABELS = { closes: '日本株の終値', us: '米国株', margin: '信用残' };
+    function dbFill() { return document.querySelector('input[name="dbMode"]:checked').value === 'fill'; }
 
     function itemOf(key) {
       for (var i = 0; i < INFO.items.length; i++) if (INFO.items[i].key === key) return INFO.items[i];
@@ -118,6 +122,9 @@
       el('dbHint').textContent = hint;
     }
 
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="dbMode"]'), function(r) {
+      r.addEventListener('change', function() { disarm(); });
+    });
     Array.prototype.forEach.call(document.querySelectorAll('[data-db]'), function(btn) {
       btn.addEventListener('click', function() {
         if (running) return;
@@ -157,11 +164,13 @@
           el('status').textContent = '作り直すものを1つ以上オンにしてください。';
           return;
         }
-        params = { closes: dbOpts.closes, us: dbOpts.us, margin: dbOpts.margin };
+        params = { closes: dbOpts.closes, us: dbOpts.us, margin: dbOpts.margin, fill: dbFill() };
       }
       if (item.confirm && !armed) {
         armed = true;
-        el('confirm').textContent = item.confirm;
+        el('confirm').textContent = (item.key === 'db' && dbFill())
+          ? '選んだデータベースの空いているところだけを埋めます(入っている値はそのまま)。よければもう一度「実行」を押してください。'
+          : item.confirm;
         el('confirm').style.display = 'block';
         el('runBtn').textContent = '本当に実行する';
         el('runBtn').className = 'danger';
