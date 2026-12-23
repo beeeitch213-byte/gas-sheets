@@ -475,11 +475,6 @@ function updateProgramTrading() {
   return programUpdate_(false);
 }
 
-/** 「データ更新 → プログラム売買・裁定取引を更新(過去分も)」。週ごとはバックナンバー(2023年から)も見る */
-function runUpdateProgramTradingFromMenu() {
-  runLibFromMenu_(() => programUpdate_(true), 'プログラム売買を更新しました', 'プログラム売買の更新に失敗しました');
-}
-
 /**
  * プログラムシートを更新する。
  * 日ごと: ページにあって、まだシートに無い日を足す。週ごと: 週間売買金額がまだ入っていない週を足す

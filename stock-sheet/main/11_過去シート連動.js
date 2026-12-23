@@ -108,8 +108,9 @@ function schedulePastSheetSync_(delayMs) {
 /**
  * 過去の月次シートを当月に合わせる処理を(最初から)始める。処理中なら、最初からやり直す。
  * currentMessage: 当月の処理の結果(ダイアログの1行目に出す)。対象のシートが無ければ null を返す。
+ * extraPendingFill(省略可): 中身を埋める銘柄 [{sheet, code}](昔のレイアウトの月次シートを作ったとき。全部の銘柄の終値・週ごとの信用残を埋める)
  */
-function startPastSheetSync_(currentMessage) {
+function startPastSheetSync_(currentMessage, extraPendingFill) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const names = listOtherMonthSheets_(ss, getTargetSheet(new Date())).map(s => s.getName());
   if (names.length === 0) return null;
@@ -123,7 +124,7 @@ function startPastSheetSync_(currentMessage) {
     total: names.length,
     done: 0,
     current: '',
-    pendingFill: carry ? (prev.pendingFill || []) : [], // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
+    pendingFill: (carry ? (prev.pendingFill || []) : []).concat(extraPendingFill || []), // 列を足したが中身をまだ埋め終わっていない銘柄 [{sheet, code}]
     needFinish: carry ? (prev.needFinish || {}) : {},   // 列を足した・消したので、条件付き書式とスパークラインを直す予定のシート {シート名: true}
     running: true,
     currentMessage: currentMessage || '',
@@ -136,8 +137,8 @@ function startPastSheetSync_(currentMessage) {
 }
 
 /** 当月の処理のあとに呼ぶ: 過去分の処理を始め、進み具合を出す小さなダイアログを開く(開いていたダイアログは閉じる) */
-function startPastSheetSyncWithDialog_(currentMessage) {
-  const state = startPastSheetSync_(currentMessage);
+function startPastSheetSyncWithDialog_(currentMessage, extraPendingFill) {
+  const state = startPastSheetSync_(currentMessage, extraPendingFill);
   if (state) showPastSyncDialog_();
   return state;
 }
@@ -145,12 +146,6 @@ function startPastSheetSyncWithDialog_(currentMessage) {
 function showPastSyncDialog_() {
   SpreadsheetApp.getUi().showModelessDialog(
     HtmlService.createHtmlOutputFromFile('PastSyncDialog').setWidth(340).setHeight(110), '過去のシート');
-}
-
-/** 「データ修正 → 過去のシートを当月に合わせる」 */
-function runPastSheetSyncFromMenu() {
-  const state = startPastSheetSyncWithDialog_('過去のシートを当月に合わせます');
-  if (!state) SpreadsheetApp.getUi().alert('当月シート以外の月次シートがありません');
 }
 
 /** PastSyncDialog から呼ぶ: 進み具合 */
@@ -818,3 +813,64 @@ function setOldLayoutSparklines_(sheet) {
   return blocks.length + (ym ? OLD_LAYOUT_MARKET_ITEMS.length : 0);
 }
 
+// ==== 昔のレイアウトの月次シートを作る(データ更新の「終値・市場別売買代金・信用残を更新」で月を指定したとき) ====
+
+const OLD_LAYOUT_TEMPLATE_SHEET_NAME = 'TP JP 旧'; // 昔のレイアウトの見本(非表示。TP US のすぐ右)
+const OLD_LAYOUT_TEMPLATE_SOURCE_NAME = 'JP 9/26'; // 見本が無いときに写すシート(いちばん新しい昔のレイアウト)
+
+/** 昔のレイアウトの見本(TP JP 旧)。無ければ JP 9/26 を写して作る(日ごとの行・週ごとの信用残の値と休場日のグレーは消し、見出し・書式は残す) */
+function getOldLayoutTemplateSheet_(ss) {
+  let tp = ss.getSheetByName(OLD_LAYOUT_TEMPLATE_SHEET_NAME);
+  if (tp) return tp;
+  const src = ss.getSheetByName(OLD_LAYOUT_TEMPLATE_SOURCE_NAME);
+  if (!src || !isOldLayoutSheet_(src)) throw new Error('昔のレイアウトの見本にする「' + OLD_LAYOUT_TEMPLATE_SOURCE_NAME + '」シートが見つかりません');
+  tp = src.copyTo(ss).setName(OLD_LAYOUT_TEMPLATE_SHEET_NAME);
+  const lastCol = tp.getLastColumn(), maxRows = tp.getMaxRows();
+  tp.getRange(CLOSE_FIRST_ROW, 1, 31, lastCol).clearContent().setBackground(null);
+  const marginRows = Math.min(31, maxRows - MARGIN_FIRST_ROW + 1);
+  if (marginRows > 0) tp.getRange(MARGIN_FIRST_ROW, 1, marginRows, lastCol).clearContent().setBackground(null);
+  const head = tp.getRange(1, 1, 2, 1).getValues();
+  if (head[0][0] === '西暦') tp.getRange(1, 2).clearContent(); // JP 9/26 は B1 に年、B2 に月が入っている
+  if (head[1][0] === '月') tp.getRange(2, 2).clearContent();
+  const before = ss.getSheetByName(US_TEMPLATE_SHEET_NAME) || ss.getSheetByName(TEMPLATE_SHEET_NAME);
+  try {
+    if (before) { ss.setActiveSheet(tp); ss.moveActiveSheet(before.getIndex() + 1); }
+  } catch (e) {} // 並べ替えられなくても、見本は使える
+  tp.hideSheet();
+  return tp;
+}
+
+/**
+ * 昔のレイアウトの月次シート(例: JP 8/25)を見本(TP JP 旧)から作る。日付・曜日・休場日のグレー・週の日付・スパークラインを入れる。
+ * 銘柄の並び・終値・週ごとの信用残は、このあとの「過去のシートを当月に合わせる」で埋める。{sheet, codes} を返す
+ */
+function createOldLayoutMonthSheet_(ss, year, month) {
+  const tp = getOldLayoutTemplateSheet_(ss);
+  const name = jpMonthSheetName_(year, month);
+  const sheet = tp.copyTo(ss).setName(name);
+  placeMonthSheet_(ss, sheet, tp); // 表に出して、決まった場所に置く
+  const head = sheet.getRange(1, 1, 2, 1).getValues();
+  if (head[0][0] === '西暦') sheet.getRange(1, 2).setValue(year);
+  if (head[1][0] === '月') sheet.getRange(2, 2).setValue(month);
+
+  // 日付(昔のレイアウトは A列が日付の値。表示は「1日」)・曜日と、休場日のグレー(市場ブロックと銘柄の列。連続する休場日はまとめる)
+  const days = getDaysInMonth(year, month);
+  const labels = [], runs = [];
+  for (let d = 1; d <= days; d++) {
+    const date = new Date(year, month - 1, d);
+    labels.push([date, MARGIN_WEEKDAY_NAMES_[date.getDay()]]);
+    if (!isJpMarketHoliday_(date)) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.end === d - 1) last.end = d;
+    else runs.push({ start: d, end: d });
+  }
+  sheet.getRange(CLOSE_FIRST_ROW, 1, days, 2).setValues(labels);
+  const blocks = readOldLayoutStockBlocks_(sheet);
+  const lastCol = blocks.length > 0 ? blocks[blocks.length - 1].col + STOCK_COL_WIDTH - 1 : OLD_LAYOUT_STOCK_START_COL - 1;
+  const a1 = runs.map(r => 'C' + (CLOSE_FIRST_ROW + r.start - 1) + ':' + columnToLetter(lastCol) + (CLOSE_FIRST_ROW + r.end - 1));
+  if (a1.length > 0) sheet.getRangeList(a1).setBackground(HOLIDAY_COLOR);
+
+  ensureOldLayoutMarginWeeks_(sheet, readStockBlocks_(sheet)); // 週ごとの信用残の行の日付(その月に公表された週)
+  setOldLayoutSparklines_(sheet); // 市場ブロックはその月の分
+  return { sheet: sheet, codes: blocks.map(b => b.code) };
+}

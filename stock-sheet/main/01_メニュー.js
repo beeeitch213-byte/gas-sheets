@@ -9,39 +9,29 @@ function onOpen() {
   addStockMenu();
 }
 
-// ==== メニュー・銘柄追加 ====
+// ==== メニュー ====
+// 「データ更新」「データ修正」は、サブメニューで中の機能が見える。選ぶと、まとめたダイアログ(DataUpdateDialog / DataFixDialog)が
+// その項目を選んだ状態で開く(並びは50音順。項目の中身は DATA_DIALOG_ITEMS_)
 function addStockMenu() {
   const ui = SpreadsheetApp.getUi();
+  const sub = kind => {
+    const menu = ui.createMenu(kind === 'fix' ? 'データ修正' : 'データ更新');
+    DATA_DIALOG_ITEMS_[kind].forEach(item => menu.addItem(item.label, item.menuFn));
+    return menu;
+  };
   ui.createMenu('機能')
     .addItem('新規銘柄を追加', 'addNewStockUI')
     .addItem('銘柄を削除', 'deleteStockUI')
     .addItem('銘柄を並び替え', 'reorderStocksUI')
-    .addItem('業種情報を一括取得(銘柄選択)', 'addIndustryBulkUI')
     .addItem('色の設定', 'colorSettingsUI')
     .addItem('決算情報取得銘柄', 'kessanTargetUI')
     .addSeparator()
-    .addSubMenu(ui.createMenu('データ更新')
-      .addItem('終値・前日比を更新(日付入力)※市場別売買代金・出来高を含む', 'updateCloseByDateUI')
-      .addItem('空売り集計を更新(日付入力)', 'updateShortSellByDateUI')
-      .addItem('信用残・信用倍率を更新(日付入力)', 'updateMarginByDateUI')
-      .addItem('投資部門別売買状況更新(日付入力)', 'updateJpxStatsByDateUI')
-      .addItem('プログラム売買・裁定取引を更新(過去分も)', 'runUpdateProgramTradingFromMenu')
-      .addItem('米国株の終値を今すぐ更新', 'runUpdateUsDailyCloseFromMenu'))
-    .addSubMenu(ui.createMenu('データ修正')
-      .addItem('基準セルの書式を全銘柄に再適用', 'runReapplyFormatsFromMenu')
-      .addItem('過去のシートを当月に合わせる', 'runPastSheetSyncFromMenu')
-      .addItem('米国株の過去のシートを作る', 'runCreateUsPastSheetsFromMenu')
-      .addItem('米国株のデータベースを作り直す', 'runBuildUsDatabaseFromMenu')
-      .addItem('使っていない行・列を消す', 'runTrimAllSheetsFromMenu')
-      .addSeparator()
-      .addItem('次月シートを作成', 'runCreateNextMonthSheetFromMenu'))
+    .addSubMenu(sub('update'))
+    .addSubMenu(sub('fix'))
     .addToUi();
 }
 
 // ==== メニューから実行するためのラッパー ====
-// 各機能の本体は他のファイルにあり、ここでは呼び出しと完了メッセージの表示だけを行う。
-// 投資部門別売買状況の過去分取得などは時間がかかり、実行が長すぎるとタイムアウトすることがある
-// (その場合は同じメニューを再度実行すれば続きから進む)。
 
 /**
  * 関数を実行し、返ってきたメッセージ(なければ既定文)をポップアップ表示する。
@@ -57,82 +47,158 @@ function runLibFromMenu_(fn, defaultMessage, failPrefix) {
   }
 }
 
-/** 「終値・前日比を更新(日付入力)」: 単日または期間を指定するダイアログを開く */
-function updateCloseByDateUI() {
-  const html = HtmlService.createHtmlOutputFromFile('UpdateCloseDialog').setWidth(360).setHeight(370);
-  SpreadsheetApp.getUi().showModalDialog(html, '終値・前日比を更新(日付入力)');
+// ==== データ更新・データ修正のダイアログ ====
+
+/**
+ * ダイアログの項目(50音順)。key はダイアログとサーバーのやりとりに使う名前、menuFn はメニューから開く関数。
+ * handoff: 実行すると別のダイアログに切り替わる / confirm: 実行の前にダイアログの中でもう一度確かめる文
+ */
+const DATA_DIALOG_ITEMS_ = {
+  update: [
+    { key: 'shortSell', menuFn: 'openDataUpdateShortSell', label: '空売り集計を更新(日付入力)',
+      desc: '空売り集計シートに、指定した日(期間)の空売り集計(JPX の PDF)を入れます。新しい日ほど上に足します。', time: '1日あたり10秒ほど' },
+    { key: 'close', menuFn: 'openDataUpdateClose', label: '終値・市場別売買代金・信用残を更新',
+      desc: '日本株は、月次シートの終値・前日比・売買代金(銘柄)、市場別売買代金・出来高(市場ブロック)、信用残を、指定した日(期間)か月の分だけ取り直して上書きします(オン・オフで選べます)。'
+        + '月を指定すると、シートが無ければ作ります(来月はシートだけ)。2026年9月より前の月は昔のレイアウトで作り、「過去のシートを当月に合わせる」で埋めます。米国株は終値・前日比・売買代金だけです。',
+      time: '1日あたり10〜20秒ほど(1か月で数分。時間が足りないときは自動で続きを実行します)' },
+    { key: 'jpxStats', menuFn: 'openDataUpdateJpxStats', label: '投資部門別売買状況を更新(週を選ぶ)',
+      desc: '投資部門別売買状況(T/V DB シート)に、選んだ週の分を JPX の Excel から入れます(取れるのは 2026/9/24〜25 の週から)。', time: '1週あたり10秒ほど' },
+    { key: 'program', menuFn: 'openDataUpdateProgram', label: 'プログラム売買・裁定取引を更新(過去分も)',
+      desc: 'プログラムシートを更新します。日ごとはページにある直近10日分、週ごとはバックナンバー(2023年から)の、まだ入っていない週も入れます。', time: '数十秒〜数分' },
+    { key: 'usDaily', menuFn: 'openDataUpdateUsDaily', label: '米国株の終値を今すぐ更新',
+      desc: '米国株の月次シート(US)の直近14日の空いているところを、終値がそろった最後の米国の取引日まで埋めます(毎朝7時台の自動更新と同じ)。', time: '10秒ほど' }
+  ],
+  fix: [
+    { key: 'pastSync', menuFn: 'openDataFixPastSync', label: '過去のシートを当月に合わせる', handoff: true,
+      desc: '当月以外の月次シートを、当月の銘柄・並び順に合わせます(無い銘柄の列は消し、足りない銘柄は足して終値・信用残を埋め、並べ替えます)。バックグラウンドで進み、進み具合は小さなダイアログに出ます。',
+      time: '数分〜数十分(バックグラウンド)' },
+    { key: 'formats', menuFn: 'openDataFixFormats', label: '基準セルの書式を全銘柄に再適用',
+      desc: 'テンプレート(TP JP)の基準行(6行目・39行目)の書式を、当月シートの市場ブロックと全銘柄にかけ直します。', time: '数十秒' },
+    { key: 'industry', menuFn: 'openDataFixIndustry', label: '業種情報を取り直す(銘柄選択)', handoff: true,
+      desc: '銘柄を選んで、業種を Yahoo!ファイナンスから取り直し、全部のシートの業種の欄を直します。銘柄を選ぶダイアログに切り替わります。', time: '1銘柄1〜2秒' },
+    { key: 'trim', menuFn: 'openDataFixTrim', label: '使っていない行・列を消す',
+      confirm: '全部のシートの、使っていない下の行・右の列を消して、余白を5行・5列にそろえます。よければもう一度「実行」を押してください。',
+      desc: '全部のシートの、使っていない下の行・右の列を消して、余白を5行・5列にそろえます(値・式・ボタン・画像・グラフのある行・列は消しません)。', time: '1〜2分' },
+    { key: 'usPast', menuFn: 'openDataFixUsPast', label: '米国株の過去のシートを作る',
+      desc: 'JP のシートがある月のうち、US のシートが無い月の分をテンプレート(TP US)から作り、米株のシートの全部の空いているところを埋めます。', time: '1〜2分' },
+    { key: 'usDb', menuFn: 'openDataFixUsDb', label: '米国株のデータベースを作り直す',
+      desc: '全銘柄の直近3年分の終値・売買代金を取り直して US DB・US 代金に入れ、スパークラインを US DB を見る式にそろえます。', time: '1〜2分' }
+  ]
+};
+
+const DATA_DIALOG_LAST_RUN_PROPERTY = 'DATA_DIALOG_LAST_RUN'; // 項目ごとの前回の実行(メニューから実行したときだけ){key: '12/20 8:11 完了'}
+
+// メニューの項目(サブメニューの関数は名前で呼ばれるので、項目ごとに1つずつ置く)
+function openDataUpdateShortSell() { showDataDialog_('update', 'shortSell'); }
+function openDataUpdateClose() { showDataDialog_('update', 'close'); }
+function openDataUpdateJpxStats() { showDataDialog_('update', 'jpxStats'); }
+function openDataUpdateProgram() { showDataDialog_('update', 'program'); }
+function openDataUpdateUsDaily() { showDataDialog_('update', 'usDaily'); }
+function openDataFixPastSync() { showDataDialog_('fix', 'pastSync'); }
+function openDataFixFormats() { showDataDialog_('fix', 'formats'); }
+function openDataFixIndustry() { showDataDialog_('fix', 'industry'); }
+function openDataFixTrim() { showDataDialog_('fix', 'trim'); }
+function openDataFixUsPast() { showDataDialog_('fix', 'usPast'); }
+function openDataFixUsDb() { showDataDialog_('fix', 'usDb'); }
+
+/** まとめたダイアログを、key の項目を選んだ状態で開く */
+function showDataDialog_(kind, key) {
+  const t = HtmlService.createTemplateFromFile(kind === 'fix' ? 'DataFixDialog' : 'DataUpdateDialog');
+  t.infoJson = JSON.stringify(dataDialogInfo_(kind));
+  t.initialKey = key;
+  const html = t.evaluate().setWidth(560).setHeight(kind === 'fix' ? 520 : 720);
+  SpreadsheetApp.getUi().showModalDialog(html, kind === 'fix' ? 'データ修正' : 'データ更新');
+}
+
+function readDataDialogLastRuns_() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty(DATA_DIALOG_LAST_RUN_PROPERTY) || '{}');
+  } catch (e) {
+    return {};
+  }
+}
+
+/** 前回の実行を記録して、その文を返す(例: 12/20 8:11 完了) */
+function recordDataDialogRun_(key, result) {
+  const runs = readDataDialogLastRuns_();
+  runs[key] = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d H:mm') + ' ' + result;
+  PropertiesService.getScriptProperties().setProperty(DATA_DIALOG_LAST_RUN_PROPERTY, JSON.stringify(runs));
+  return runs[key];
+}
+
+/** ダイアログに渡す中身: 項目(前回の実行つき)と、月次シートの一覧(月を指定するときに、あるか・ないかを出す) */
+function dataDialogInfo_(kind) {
+  const runs = readDataDialogLastRuns_();
+  const info = {
+    items: DATA_DIALOG_ITEMS_[kind].map(item => ({
+      key: item.key, label: item.label, desc: item.desc, time: item.time,
+      handoff: !!item.handoff, confirm: item.confirm || '', lastRun: runs[item.key] || ''
+    }))
+  };
+  if (kind === 'update') {
+    const names = getMainSpreadsheet().getSheets().map(s => s.getName());
+    info.jpSheets = names.filter(n => parseYearMonthFromSheetName(n));
+    info.usSheets = names.filter(n => parseUsMonthSheetName_(n));
+    info.currentLayoutFirstIndex = CURRENT_LAYOUT_FIRST_INDEX_;
+    info.oldestIndex = MONTH_SHEET_OLDEST_INDEX_;
+  }
+  return info;
 }
 
 /**
- * UpdateCloseDialogから呼ばれる。startDateStr/endDateStrが同じなら単日更新、
- * 異なれば期間更新として扱う(どちらも'yyyy-MM-dd'形式)。
+ * ダイアログの「実行」から。決まった項目(DATA_DIALOG_ITEMS_)だけを実行する。
+ * 戻り値: { message, next(続きがあるとき。ダイアログが from に入れてもう一度呼ぶ), handoff(別のダイアログに切り替えた), lastRun }
  */
-function runUpdateCloseForDateFromDialog(startDateStr, endDateStr) {
-  if (!startDateStr || !endDateStr) throw new Error('日付を入力してください');
-  if (startDateStr === endDateStr) return updateCloseForDateInput(startDateStr);
-  return updateCloseForDateRangeInput(startDateStr, endDateStr);
+function runDataDialogItem(kind, key, params) {
+  const item = (DATA_DIALOG_ITEMS_[kind] || []).find(i => i.key === key);
+  if (!item) throw new Error('知らない項目です: ' + key);
+  let result;
+  try {
+    result = runDataDialogItem_(key, params || {});
+  } catch (e) {
+    recordDataDialogRun_(key, 'エラー');
+    throw e;
+  }
+  if (!result || typeof result === 'string') result = { message: result || '' };
+  result.lastRun = recordDataDialogRun_(key, result.next ? '途中まで' : (result.handoff ? '開始' : '完了'));
+  return result;
 }
 
-/** 「空売り集計を更新(日付入力)」: 単日または期間を指定するダイアログを開く */
-function updateShortSellByDateUI() {
-  const html = HtmlService.createHtmlOutputFromFile('UpdateShortSellDialog').setWidth(360).setHeight(320);
-  SpreadsheetApp.getUi().showModalDialog(html, '空売り集計を更新(日付入力)');
+function runDataDialogItem_(key, p) {
+  switch (key) {
+    case 'shortSell':
+      if (!p.start) throw new Error('日付を入力してください');
+      if ((p.end || p.start) === p.start) return updateShortSellForDateInput(p.start);
+      return updateShortSellForDateRangeInput(p.start, p.end);
+    case 'close':
+      return runCloseUpdateFromDialog_(p); // 04_終値・市場
+    case 'jpxStats':
+      if (!p.start) throw new Error('週を選択してください');
+      return updateJpxStatsForDateRangeInput(p.start, p.end || p.start, !!p.force);
+    case 'program':
+      return programUpdate_(true) || 'プログラム売買を更新しました'; // 週ごとはバックナンバー(2023年から)も見る
+    case 'usDaily':
+      return updateUsDailyClose();
+    case 'pastSync': {
+      const state = startPastSheetSyncWithDialog_('過去のシートを当月に合わせます');
+      return state ? { message: '過去のシートを当月に合わせています', handoff: true } : '当月シート以外の月次シートがありません';
+    }
+    case 'formats':
+      return reapplyAllFormatsFromTemplate() || '基準セルの書式を再適用しました';
+    case 'industry':
+      addIndustryBulkUI(); // 銘柄を選ぶダイアログに切り替わる
+      return { message: '銘柄を選ぶダイアログを開きました', handoff: true };
+    case 'trim':
+      return trimAllSheetsToMargin() || '使っていない行・列を消しました';
+    case 'usPast':
+      return createUsPastSheets();
+    case 'usDb':
+      return buildUsDatabase();
+  }
+  throw new Error('知らない項目です: ' + key);
 }
 
-function runUpdateShortSellForDateFromDialog(startDateStr, endDateStr) {
-  if (!startDateStr || !endDateStr) throw new Error('日付を入力してください');
-  if (startDateStr === endDateStr) return updateShortSellForDateInput(startDateStr);
-  return updateShortSellForDateRangeInput(startDateStr, endDateStr);
-}
-
-/** 「信用残・信用倍率を更新(日付入力)」: 単日または期間を指定するダイアログを開く */
-function updateMarginByDateUI() {
-  const html = HtmlService.createHtmlOutputFromFile('UpdateMarginDialog').setWidth(360).setHeight(340);
-  SpreadsheetApp.getUi().showModalDialog(html, '信用残・信用倍率を更新(日付入力)');
-}
-
-/** UpdateMarginDialogから呼ばれる('yyyy-MM-dd'形式。終了日が空なら開始日1日分) */
-function runUpdateMarginForDateFromDialog(startDateStr, endDateStr) {
-  if (!startDateStr) throw new Error('日付を入力してください');
-  return updateMarginForDateRangeInput(startDateStr, endDateStr || startDateStr);
-}
-
-/** 「投資部門別売買状況更新(日付入力)」: 年・週を選んで取得するダイアログを開く */
-function updateJpxStatsByDateUI() {
-  const html = HtmlService.createHtmlOutputFromFile('JpxStatsDialog').setWidth(360).setHeight(400);
-  SpreadsheetApp.getUi().showModalDialog(html, '投資部門別売買状況更新');
-}
-
-/** JpxStatsDialogの年プルダウンから呼ばれる。その年に存在する週の一覧(新しい順)を返す */
+/** DataUpdateDialog の「投資部門別売買状況を更新」の年プルダウンから。その年に存在する週の一覧(新しい順)を返す */
 function listJpxWeeksForYearUI(year) {
   return listJpxWeeksForYear(year);
 }
-
-/**
- * JpxStatsDialogから呼ばれる。開始週(〜終了週)が含まれる期間をすべて判定して取得する。
- * forceRefetchがtrueなら、既にシートにある週も再取得して上書きする。
- */
-function runUpdateJpxStatsForDateFromDialog(startDateStr, endDateStr, forceRefetch) {
-  if (!startDateStr) throw new Error('週を選択してください');
-  return updateJpxStatsForDateRangeInput(startDateStr, endDateStr || startDateStr, !!forceRefetch);
-}
-
-function runReapplyFormatsFromMenu() {
-  runLibFromMenu_(() => reapplyAllFormatsFromTemplate(), '基準セルの書式を再適用しました', '処理に失敗しました');
-}
-
-/** 「使っていない行・列を消す」: 全部のシートを、使っている最後の行・列 + 余白(5行・5列)にそろえる(05_データベース・書式) */
-function runTrimAllSheetsFromMenu() {
-  const ui = SpreadsheetApp.getUi();
-  const answer = ui.alert('使っていない行・列を消す',
-    '全部のシートの、使っていない下の行・右の列を消して、余白を5行・5列にそろえます(値・式・ボタンのある行・列は消しません)。実行しますか?',
-    ui.ButtonSet.YES_NO);
-  if (answer !== ui.Button.YES) return;
-  runLibFromMenu_(trimAllSheetsToMargin, '使っていない行・列を消しました', '使っていない行・列を消せませんでした');
-}
-
-/** 「次月シートを作成」: 毎日の更新では月末の6日前から自動で作るが、それより前に作りたいとき用 */
-function runCreateNextMonthSheetFromMenu() {
-  runLibFromMenu_(() => createNextMonthSheetNow(), '次月シートを作成しました', '次月シートの作成に失敗しました');
-}
-

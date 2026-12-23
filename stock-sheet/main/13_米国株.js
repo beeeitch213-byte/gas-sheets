@@ -595,7 +595,7 @@ function usRangeCovering_(from) {
 }
 
 /**
- * 日付入力(UpdateCloseDialog の「米国株」)から: 開始日〜終了日(米国の日付)の米株のシートの値を取り直して上書きし、
+ * 日付入力(DataUpdateDialog の「終値・市場別売買代金・信用残を更新」の「米国株」)から: 開始日〜終了日(米国の日付)の米株のシートの値を取り直して上書きし、
  * US DB・US 代金にも入れる。休場日は飛ばす。シートが無い月は作らずに知らせる。'yyyy-MM-dd' で受け取る
  */
 function updateUsCloseForDateRange(startDateStr, endDateStr) {
@@ -629,10 +629,37 @@ function updateUsCloseForDateRange(startDateStr, endDateStr) {
   return message;
 }
 
-/** UpdateCloseDialog(米国株)から */
-function runUpdateUsCloseForDateFromDialog(startDateStr, endDateStr) {
-  if (!startDateStr) throw new Error('日付を入力してください');
-  return updateUsCloseForDateRange(startDateStr, endDateStr || startDateStr);
+/**
+ * データ更新の「終値・市場別売買代金・信用残を更新」で、米国株の月を指定したとき: その月の米株のシートを作って
+ * (あれば上書きか、削除して作り直す)、終値がそろった最後の米国の取引日までを取り直して入れる(US DB・US 代金にも)。
+ * action: 'overwrite' | 'recreate'。{message} を返す
+ */
+function updateUsMonthSheet_(year, month, action) {
+  checkMonthSheetRange_(year, month);
+  const ss = getMainSpreadsheet();
+  const name = usMonthSheetName_(year, month);
+  const messages = [];
+  withStockColumnLock_('米国株の月次シートを作る', () => {
+    let sheet = ss.getSheetByName(name);
+    if (sheet && action === 'recreate') {
+      ss.deleteSheet(sheet);
+      sheet = null;
+      messages.push(name + ' を削除しました');
+    }
+    if (!sheet) {
+      getUsMonthSheet_(ss, year, month, true);
+      messages.push(name + ' を作りました');
+    }
+  });
+  const last = usLastCompletedSession_(new Date());
+  const monthStart = new Date(year, month - 1, 1), monthEnd = new Date(year, month, 0);
+  if (monthStart > last) {
+    messages.push('この月は、まだ終値がそろった日がありません');
+    return { message: messages.join('\n') };
+  }
+  const key = d => Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd');
+  messages.push(updateUsCloseForDateRange(key(monthStart), key(monthEnd < last ? monthEnd : last)));
+  return { message: messages.join('\n') };
 }
 
 // ---- チャート ----
@@ -799,19 +826,4 @@ function usReorderSheet_(sheet, order) {
   });
   usRebuildChangeColors_(sheet); // 前日比の色のルールを、新しい列の並びで作り直す
   return true;
-}
-
-/** 「データ更新 → 米国株の終値を今すぐ更新」 */
-function runUpdateUsDailyCloseFromMenu() {
-  runLibFromMenu_(updateUsDailyClose, '米国株の終値を更新しました', '米国株の終値の更新に失敗しました');
-}
-
-/** 「データ修正 → 米国株の過去のシートを作る」 */
-function runCreateUsPastSheetsFromMenu() {
-  runLibFromMenu_(createUsPastSheets, '米国株の過去のシートを作りました', '米国株の過去のシートを作れませんでした');
-}
-
-/** 「データ修正 → 米国株のデータベースを作り直す」 */
-function runBuildUsDatabaseFromMenu() {
-  runLibFromMenu_(buildUsDatabase, '米国株のデータベースを作りました', '米国株のデータベースを作れませんでした');
 }
