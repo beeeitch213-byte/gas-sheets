@@ -416,6 +416,7 @@ function deleteStock(code) {
   if (currentSheet) results.push('当月シート: ' + (deleteStockColumnFromSheet(currentSheet, code) ? '削除済み' : '見つかりません'));
   if (template) results.push('TP JP: ' + (deleteStockColumnFromSheet(template, code) ? '削除済み' : '見つかりません'));
   results.push('データベース: ' + (deleteStockColumnFromDatabase(code) ? '削除済み' : '見つかりません'));
+  if (deleteStockFromMarginDb_(code)) results.push('信用残 DB: 削除済み');
 
   return '銘柄コード ' + code + ' の削除結果 → ' + results.join(' / ');
 }

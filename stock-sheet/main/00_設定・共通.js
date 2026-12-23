@@ -37,6 +37,7 @@ const MAIN_SPREADSHEET_ID = '1WE6PgUNDmF-FkuidsgyRSaDKQXdkTngHZArOz1optZg'; // �
 const TEMPLATE_SHEET_NAME = 'TP JP';
 
 const DB_SHEET_NAME = 'DB';
+const MARGIN_DB_SHEET_NAME = '信用残 DB'; // 週ごとの信用残のデータベース(昔のレイアウトのシート用。11_過去シート連動)
 
 /** 日本株の月次シートの名前(例: JP 12/26 = 2026年12月) */
 function jpMonthSheetName_(year, month) {

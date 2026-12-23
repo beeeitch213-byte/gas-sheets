@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <style>
+      body { font-family: Arial, sans-serif; margin: 0; padding: 8px 12px; font-size: 12px; color: #333; }
+      #mainMsg { font-weight: bold; display: flex; align-items: center; gap: 6px; }
+      .spinner { width: 10px; height: 10px; border: 2px solid #c6dafc; border-top-color: #1a73e8; border-radius: 50%; animation: spin 1s linear infinite; flex-shrink: 0; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      #sub { margin-top: 4px; color: #555; }
+      #note { margin-top: 4px; color: #888; font-size: 11px; }
+      #summary { margin-top: 4px; color: #188038; white-space: pre-line; }
+      #errors { margin-top: 4px; color: #d32f2f; font-size: 11px; white-space: pre-line; max-height: 60px; overflow-y: auto; }
+    </style>
+  </head>
+  <body>
+    <div id="mainMsg"><span class="spinner" id="spinner"></span><span id="mainText">データベースを作り直しています…</span></div>
+    <div id="sub"></div>
+    <div id="note">閉じても処理は続きます</div>
+    <div id="summary"></div>
+    <div id="errors"></div>
+
+    <script>
+      // データベースの作り直し(バックグラウンド)の進み具合を、10秒ごとに読んで表示する。終わっても自動では閉じない(結果を見るため)
+      const POLL_MS = 10000;
+
+      function show(s) {
+        document.getElementById('summary').textContent = (s.summary || []).join('\n');
+        document.getElementById('errors').textContent = (s.errors || []).length > 0 ? '取れなかったもの:\n' + s.errors.join('\n') : '';
+        const main = document.getElementById('mainText'), sub = document.getElementById('sub');
+        const time = '動いた時間: ' + s.activeMin + '分 / ' + s.maxMin + '分まで';
+        if (s.running) {
+          main.textContent = s.waiting ? '過去のシートの処理が終わるのを待っています…'
+            : 'データベースを作り直しています… ' + s.done + '/' + s.total + '件';
+          sub.textContent = (s.current && !s.waiting ? s.current + '  ' : '') + time;
+          setTimeout(poll, POLL_MS);
+          return;
+        }
+        document.getElementById('spinner').style.display = 'none';
+        document.getElementById('note').textContent = '';
+        if (s.stopped === 'limit') {
+          main.textContent = '60分の上限で止めました(' + s.done + '/' + s.total + '件まで)';
+          sub.textContent = 'もう一度「データ修正 → データベースを作り直す」で同じものをオンにして実行すると、続きから進みます';
+        } else {
+          main.textContent = 'データベースの作り直しが終わりました(' + s.total + '件)';
+          sub.textContent = time;
+        }
+      }
+
+      function poll() {
+        google.script.run
+          .withSuccessHandler(show)
+          .withFailureHandler(function() { setTimeout(poll, POLL_MS); })
+          .getDatabaseRebuildStatus();
+      }
+
+      window.addEventListener('load', poll);
+    </script>
+  </body>
+</html>
